@@ -58,6 +58,11 @@ export async function privateMessage(message) {
   const urls = dmUrls(message);
   if (urls.length && (!c || message.forward_origin)) return checkDmLinks(message, urls);
 
+  if (c?.cmd === 'chatid') {
+    await reply(message, `Your own ID is <code>${from.id}</code>. To get a group's ID, send /chatid in that group.`);
+    return;
+  }
+
   const owner = await isOwner(from.id);
   if (c?.cmd === 'claim') {
     if (OWNER_ID) {

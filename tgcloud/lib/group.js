@@ -1,6 +1,6 @@
 // What happens in groups: join checks, @admin, and link checks. All live; nothing stored.
 import { api } from 'sdk';
-import { esc, mention, defang, reply, send, isAdminOf, botIsAdmin } from './util.js';
+import { esc, mention, defang, reply, send, isAdminOf, botIsAdmin, me } from './util.js';
 import { checkUser, kick, announceRemoval, announceCantRemove } from './lists.js';
 import { extractUrls, checkLinks } from './links.js';
 
@@ -58,6 +58,17 @@ export async function callAdmins(message) {
   await reply(message, `🔔 ${message.from ? mention(message.from) : 'Someone'} is asking for an admin: ${admins.map(mention).join(', ')}`);
 }
 
+// /chatid: the group's ID, with a shortcut to the scam sweep when it can run there.
+// The button opens a DM, where only this group's admins can start it.
+async function chatId(message) {
+  const id = message.chat.id;
+  const extra = {};
+  if (await botIsAdmin(id)) {
+    extra.reply_markup = { inline_keyboard: [[{ text: '🔎 Run a scam sweep (admins)', url: `https://t.me/${(await me()).username}?start=sweep_${id}` }]] };
+  }
+  await reply(message, `This chat's ID is <code>${id}</code>`, extra);
+}
+
 async function linkCheck(message) {
   if (message.is_automatic_forward) return;                                       // linked channel post
   const urls = extractUrls(message);
@@ -100,6 +111,8 @@ export async function handleGroupMessage(message, { edited = false } = {}) {
   }
   const text = message.text || message.caption || '';
   if (!edited) {
+    const m = /^\/chatid(?:@(\w+))?(?:\s|$)/i.exec(text);
+    if (m && (!m[1] || m[1].toLowerCase() === (await me()).username.toLowerCase())) return chatId(message);
     if (/^\/admins?(@\w+)?(\s|$)/i.test(text) || ADMIN_TAG.test(text)) await callAdmins(message);
   }
   await linkCheck(message);

@@ -33,6 +33,7 @@ Each warning also says which permission would let the bot handle it itself.
   - Links found to be bad are remembered for up to a week, shared across every chat, so a repost is handled without new lookups. Clean links aren't remembered: they're checked fresh each time.
 - **Checks links by DM.** Anyone can send or forward the bot a link and it replies with a verdict (looks safe, be careful, looks bad, or can't tell) and why. If a check couldn't run, it says so instead of calling the link safe. Up to 5 links per message and 10 messages a minute per person.
 - **`@admin`.** Typing `@admin` (or `/admin`) mentions every admin, so they all get a notification.
+- **`/chatid`.** Replies with the group's ID. If the bot is an admin there, it adds a button an admin can tap to run a scam sweep.
 - **One-time scam sweep** when it first becomes an admin in a group. It looks up everyone on the downloaded lists (Countersign) in the group to catch listed people who were already members. It needs admin because Telegram only reliably lets admin bots look up other members. The results go by DM to an admin, including when nobody is listed. Failed or cut-off batches are redone; if it can't finish, the DM says so.
 
 ## Setup flow
@@ -41,7 +42,7 @@ Each warning also says which permission would let the bot handle it itself.
    - It warns or removes, depending on its permissions.
    - If it's a regular member with privacy mode on, it can't see messages, so it says link checks are off. You can still type `/admin`.
    - If it isn't an admin, the hello has a **⚙️ Let me remove things** button.
-2. **Scam sweep.** It runs once per group, when the bot first becomes an admin: right away if it's added as one, otherwise when it's promoted. Telegram reports the old and new status on every change, so nothing has to be remembered. Getting more rights later doesn't rerun it, and there's no command for it in the group. An admin can repeat it by DMing the bot `/start sweep_<chat id>`.
+2. **Scam sweep.** It runs once per group, when the bot first becomes an admin: right away if it's added as one, otherwise when it's promoted. Telegram reports the old and new status on every change, so nothing has to be remembered. Getting more rights later doesn't rerun it, and there's no command for it in the group. An admin can repeat it by sending `/chatid` in the group and tapping the button, or by DMing the bot `/start sweep_<chat id>`.
    - The report has a **🚫 Remove** button for each match. Nobody is removed unless an admin taps one, and the chat is told when they do.
    - The buttons only work once the bot has "Ban users"; the report says so if it doesn't.
    - The report goes to the admin with the setup checklist, or else the admin who promoted the bot. If neither can get a DM (bots can only message people who have started a chat with them), the bot posts a **🔎 Get scam sweep results** button in the group. The admin who taps it gets the results.
@@ -94,6 +95,7 @@ Telegram Serverless doesn't read from GitHub by itself. The code is uploaded by 
 6. **Command list** (`/setcommands` → pick the bot), then send:
    ```
    admin - Call the group's admins
+   chatid - Show this chat's ID
    ```
 
 ### 2. Choose the owner (in this repo)
@@ -158,7 +160,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 104 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 109 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 

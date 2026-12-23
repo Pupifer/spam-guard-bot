@@ -333,6 +333,24 @@ console.log('Sweep always ends with a DM');
   check('sweep cannot be queued: says so', lastText(111).includes("couldn't start") && lastText(111).includes('TASK_NOT_FOUND'), lastText(111));
 }
 
+console.log('/chatid');
+{
+  const saved = botRights;
+  botRights = { status: 'administrator', can_restrict_members: true, can_delete_messages: true };
+  reset(); await message(msg(user(111), GROUP, '/chatid'));
+  check('group: gives the ID and a sweep button', lastText(GROUP.id).includes('<code>-100123</code>') && JSON.stringify(sends(GROUP.id)[0].params.reply_markup).includes('start=sweep_-100123'));
+  reset(); await message(msg(user(111), GROUP, '/chatid@SpamGuardBot'));
+  check('group: works when addressed to this bot', sends(GROUP.id).length === 1);
+  reset(); await message(msg(user(111), GROUP, '/chatid@OtherBot'));
+  check('group: ignores the same command for another bot', sends().length === 0);
+  botRights = { status: 'member' };
+  reset(); await message(msg(user(111), GROUP, '/chatid'));
+  check('bot not an admin: ID only, no sweep button', lastText(GROUP.id).includes('-100123') && !sends(GROUP.id)[0].params.reply_markup);
+  reset(); await message(msg(user(333), DM(333), '/chatid'));
+  check('DM: own ID and how to get a group ID', lastText(333).includes('<code>333</code>') && lastText(333).includes('in that group'));
+  botRights = saved;
+}
+
 console.log('Links by DM');
 {
   const dm = (from, text, url, extra = {}) => msg(user(from), DM(from), text, { entities: [{ type: 'url', offset: text.indexOf(url), length: url.length }], ...extra });
