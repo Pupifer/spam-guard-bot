@@ -12,6 +12,7 @@ A small Telegram group bot that keeps spammers and scam links out of a chat. It 
   - Short links (bit.ly, tinyurl and others) are followed first, to see where they really go.
   - The chat is told what was removed and from whom. The domain is written so it can't be clicked, e.g. `evil[.]example`.
   - Edited messages and links hidden behind text are checked too. Admins' links aren't checked.
+  - Links found to be bad are remembered for up to a week, shared across every chat, so a repost is removed without new lookups. Clean links aren't remembered: they're checked fresh each time.
 - **`@admin`.** Typing `@admin` mentions every admin, so they all get a notification.
 - **Sets itself up.** When added to a group, the bot:
   1. posts a hello explaining what it does;
@@ -47,6 +48,7 @@ No chat data and no per-chat settings: nothing about a group's members, messages
 | A copy of each downloaded spam list (public data) | `cache` | 4 hours |
 | The ID of the setup checklist DM, so it can be edited in place | `cache` | 1 day |
 | The bot's own name and username | `cache` | 1 day |
+| Links found to be bad, by a hash of the URL only (no chat, no poster) | `cache` | Up to 7 days; a "new website" result only until the site turns 30 days old |
 
 Cache entries can disappear at any time, and the bot still works when they do. A missing checklist ID just means a fresh checklist is sent.
 
@@ -97,7 +99,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 64 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 70 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 

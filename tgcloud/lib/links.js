@@ -1,5 +1,7 @@
-// Link checks, done live for each message (nothing is cached or stored).
-import { fetch, kv } from 'sdk';
+// Link checks. Clean links are checked live every time. Links found to be bad are remembered
+// in a shared cache (by a hash of the URL only, never tied to a chat) so repeats are removed
+// without new lookups.
+import { fetch, kv, cache } from 'sdk';
 import { SHORTENERS, OLD_DOMAINS, NEW_DOMAIN_DAYS } from './config.js';
 
 const TWO_PART_SUFFIXES = new Set([
@@ -22,6 +24,25 @@ export function registrable(host) {
   const last2 = parts.slice(-2).join('.');
   if (TWO_PART_SUFFIXES.has(last2) && parts.length >= 3) return parts.slice(-3).join('.');
   return last2;
+}
+
+const BAD_TTL = 7 * 86400; // remember a bad link for a week
+
+// Short, safe cache key for any URL (two FNV-1a hashes).
+function badKey(u) {
+  let a = 0x811c9dc5, b = 0x01000193 ^ u.length;
+  for (let i = 0; i < u.length; i++) {
+    const c = u.charCodeAt(i);
+    a = Math.imul(a ^ c, 16777619) >>> 0;
+    b = Math.imul(b ^ c, 2246822519) >>> 0;
+  }
+  return `bad:${a.toString(16)}${b.toString(16)}`;
+}
+
+async function rememberBad(urls, verdict, ttl) {
+  for (const u of new Set(urls)) {
+    try { await cache.set(badKey(u), verdict, { ttl: Math.max(60, Math.min(ttl, BAD_TTL)) }); } catch {}
+  }
 }
 
 const withScheme = (u) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(u) ? u : 'http://' + u);
@@ -116,9 +137,18 @@ export async function checkLinks(urls) {
   if (!urls.length) return [];
   const [gsbKey, uhKey] = await kv.getMany(['key:gsb', 'key:urlhaus']);
 
-  // Each link plus, for short links, where it really goes.
-  const items = [];
+  // Links already known to be bad are removed straight away.
+  const bad = [];
+  const fresh = [];
   for (const url of urls) {
+    const known = await cache.get(badKey(url));
+    if (known) bad.push({ url, ...known });
+    else fresh.push(url);
+  }
+
+  // Each remaining link plus, for short links, where it really goes.
+  const items = [];
+  for (const url of fresh) {
     const host = hostOf(url);
     const item = { url, host, chain: [url], via: null };
     if (host && SHORTENERS.has(registrable(host) || host)) {
@@ -128,10 +158,19 @@ export async function checkLinks(urls) {
     items.push(item);
   }
 
-  const gsb = gsbKey ? await safeBrowsing([...new Set(items.flatMap((i) => i.chain))], gsbKey) : new Map();
-
-  const bad = [];
+  // A short link may lead somewhere already known to be bad.
+  const toCheck = [];
   for (const it of items) {
+    const knownDest = it.chain.length > 1 ? await cache.get(badKey(it.chain[1])) : null;
+    if (!knownDest) { toCheck.push(it); continue; }
+    const v = { domain: knownDest.domain, via: it.via, reason: knownDest.reason };
+    bad.push({ url: it.url, ...v });
+    await rememberBad([it.url], v, BAD_TTL);
+  }
+
+  const gsb = gsbKey && toCheck.length ? await safeBrowsing([...new Set(toCheck.flatMap((i) => i.chain))], gsbKey) : new Map();
+
+  for (const it of toCheck) {
     let reason = null;
     let flaggedUrl = it.chain[it.chain.length - 1];
     for (const u of it.chain) {
@@ -157,13 +196,18 @@ export async function checkLinks(urls) {
         if (!d || OLD_DOMAINS.has(d) || SHORTENERS.has(d)) continue;
         const days = await domainAgeDays(d);
         if (days != null && days < NEW_DOMAIN_DAYS) {
-          reason = `a website created ${days} day${days === 1 ? '' : 's'} ago`; flaggedUrl = u; break;
+          reason = `a website created ${days} day${days === 1 ? '' : 's'} ago`; flaggedUrl = u;
+          it.ttl = (NEW_DOMAIN_DAYS - days) * 86400; // stop remembering it once the site is old enough
+          break;
         }
       }
     }
     if (reason) {
       const domain = registrable(hostOf(flaggedUrl)) || hostOf(flaggedUrl);
-      bad.push({ url: it.url, domain, via: flaggedUrl !== it.url ? it.via : null, reason });
+      const v = { domain, via: flaggedUrl !== it.url ? it.via : null, reason };
+      bad.push({ url: it.url, ...v });
+      await rememberBad([it.url], v, it.ttl || BAD_TTL);
+      if (flaggedUrl !== it.url) await rememberBad([flaggedUrl], { domain, via: null, reason }, it.ttl || BAD_TTL);
     }
   }
   return bad;
