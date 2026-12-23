@@ -1,0 +1,40 @@
+# Tests the bot, then deploys it to Telegram Serverless.
+# Runs on every push to main, and on demand from the Actions tab ("Run workflow").
+# Needs one repository secret: TGCLOUD_TOKEN, the bot's CLI access token from
+# @BotFather → your bot → Serverless → CLI Access → Access token.
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm install --no-audit --no-fund
+
+      - name: Test
+        run: npm test
+
+      - name: Deploy
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          if [ -z "$TGCLOUD_TOKEN" ]; then
+            echo "::warning::TGCLOUD_TOKEN secret isn't set, so the bot wasn't deployed. See README → Deploying."
+            exit 0
+          fi
+          npx tgcloud push

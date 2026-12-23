@@ -75,45 +75,63 @@ Cache entries can disappear at any time, and the bot still works when they do. A
 
 ## Deploying
 
-You need Node.js 18 or newer.
+Telegram Serverless doesn't read from GitHub by itself. The code is uploaded by Telegram's `tgcloud` command-line tool. This repo includes a GitHub Actions workflow that runs that tool for you, so once it's set up, **every push to `main` is tested and then deployed automatically**. You can also deploy from your own computer instead (option B).
 
-### 1. Set up the bot in @BotFather
+### 1. Set up the bot (in Telegram, with @BotFather)
 
-1. `/newbot` to create it, then turn on **Serverless** for it.
-2. **Privacy mode off** (`/setprivacy` → Disable). This lets the bot check links and see `@admin` as a regular member. With privacy mode on, it only sees ordinary messages in groups where it's an admin. Telegram may only apply this to groups the bot joins afterwards, so remove and re-add it anywhere it's already a member. The tradeoff: every message in every group runs the bot, and members can see that it has access to messages.
-3. **Default admin rights for groups:** in the bot's settings, set them to **Ban users** and **Delete messages** only, with everything else off. When someone adds the bot as an admin, Telegram pre-ticks exactly those two. They can still change them, and a non-admin add is unaffected.
-4. **Command list** (`/setcommands`):
+1. Send `/newbot` to @BotFather and follow the prompts to create the bot.
+2. Open the bot in @BotFather and turn on **Serverless**.
+3. Under **Serverless → CLI Access**, copy the **access token**. It looks like `app123…:…`. It isn't the bot's regular token; it's the one the deploy tool uses. Keep it private.
+4. **Privacy mode off** (`/setprivacy` → pick the bot → Disable). This lets the bot check links and see `@admin` as a regular member. With privacy mode on, it only sees ordinary messages in groups where it's an admin. Telegram may only apply this to groups the bot joins afterwards. The tradeoff: every message in every group runs the bot, and members can see that it has access to messages.
+5. **Default admin rights for groups:** in the bot's settings, set them to **Ban users** and **Delete messages** only, with everything else off. Telegram then pre-ticks those two when someone adds the bot as an admin.
+6. **Command list** (`/setcommands` → pick the bot), then send:
    ```
    admin - Call the group's admins
    ```
-   This puts `/admin` in members' command menu.
 
-### 2. Deploy
+### 2. Choose the owner (in this repo)
+
+Only the owner can set the link-check keys. Telegram doesn't let a bot see who created it, so:
+
+- **Recommended:** put your Telegram user ID in `OWNER_ID` in [`tgcloud/lib/config.js`](tgcloud/lib/config.js) and commit it. @userinfobot will tell you your ID. It isn't secret.
+- **Or** leave it empty and DM the bot `/claim` right after the first deploy. The first person to send it becomes the owner.
+
+### 3A. Deploy from GitHub (recommended)
+
+1. In this repo on GitHub: **Settings → Secrets and variables → Actions → New repository secret**.
+   - Name: `TGCLOUD_TOKEN`
+   - Secret: the CLI access token from step 1.3
+2. Start the first deploy: **Actions → Test and deploy → Run workflow**. After that, every push to `main` deploys by itself.
+3. Each run shows in the **Actions** tab. If a test fails, nothing is deployed. If the secret is missing, the run says so and skips deploying.
+
+### 3B. Or deploy from your computer
+
+You need [Node.js](https://nodejs.org) 18 or newer and [git](https://git-scm.com). Type these in a terminal (Terminal on a Mac, PowerShell on Windows), not in Telegram:
 
 ```sh
+git clone https://github.com/Pupifer/spam-guard-bot.git
+cd spam-guard-bot
 npm install
-npx tgcloud init       # links the folder; doesn't overwrite these files
-npx tgcloud login      # paste the bot token
-npx tgcloud push       # deploy
+npx tgcloud login      # paste the CLI access token when asked
+npx tgcloud push       # uploads the bot
 ```
 
-### 3. Become the owner and add the keys
+To deploy changes later, run `git pull` and then `npm run deploy` in that folder. To see the bot's logs, run `npm run logs`.
 
-The owner is the only one who can set the link-check keys. Telegram doesn't let a bot see who created it in BotFather, so set the owner one of two ways:
-
-- **In config (recommended):** put your Telegram user ID in `OWNER_ID` in `tgcloud/lib/config.js` before pushing. `/claim` is then turned off. Your ID isn't secret; @userinfobot will tell you what it is.
-- **Or claim it:** DM the bot `/claim` right after the first push. The first person to send it becomes the owner, so don't wait.
-
-Then DM the bot:
+### 4. Add the link-check keys (in Telegram, DM the bot)
 
 ```
+/claim                       # only if you didn't set OWNER_ID
 /setkey gsb <Google Safe Browsing API key>
 /setkey urlhaus <URLhaus Auth-Key>
+/status                      # check both keys are set
 ```
 
-The bot deletes each `/setkey` message after saving the key. `/status` shows whether the keys are set, and `/check <user id>` checks someone against the lists.
+The bot deletes each `/setkey` message after saving the key. The keys are stored in the bot's own storage on Telegram, not in this repo. `/check <user id>` checks someone against the spam lists.
 
-To redeploy after a change: `npm run deploy`. To see logs: `npm run logs`.
+### 5. Add it to a group
+
+Add the bot to a group, either as a regular member (it warns) or as an admin (it removes). It posts a hello and walks the admin who added it through the rest.
 
 ## Changing things
 
@@ -146,4 +164,5 @@ tgcloud/
   schema.js   empty on purpose: no database
 test/         stand-in sdk and scenarios
 docs/         Telegram Serverless SDK reference
+.github/      the test-and-deploy workflow
 ```
