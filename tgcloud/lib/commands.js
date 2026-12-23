@@ -14,6 +14,7 @@ const OWNER_HELP =
   '/setkey urlhaus &lt;key&gt; — URLhaus Auth-Key\n' +
   '/status — whether the keys are set\n' +
   '/check &lt;user id&gt; — check someone against the spam lists\n\n' +
+  '/chats — pick a group I\'m in and run a scam sweep\n' +
   'Send or forward me any link and I\'ll check it.';
 
 async function publicHelp() {
@@ -43,8 +44,29 @@ async function startSetup(message, chatIdStr, what = 'setup') {
     await reply(message, `Only admins of ${esc(chat.title)} can do that.`);
     return;
   }
+  if (what === 'sweep' && !rightsOf(mine).admin) {
+    await reply(message, `I need to be an admin of ${esc(chat.title)} to run a sweep there. Telegram doesn't let me look up members otherwise.`);
+    return;
+  }
   if (what === 'sweep') await startSweep({ id: chatId, title: chat.title }, [from.id]);
   else await sendChecklist({ id: chatId, title: chat.title }, from.id, rightsOf(mine));
+}
+
+// /chats (or /scamsweep) in a DM: Telegram's own chat picker, limited to groups the bot is in.
+// Telegram builds the list on the person's device, so the bot never stores or sees it; it
+// only learns the group they pick. The keyboard stays open so they can go through several.
+const CLOSE = '✖️ Close';
+async function chatPicker(message) {
+  await reply(message, "Tap the button to see the groups I'm in, then pick one to sweep. " +
+    "You need to be an admin there. The button stays, so you can do several.", {
+    reply_markup: {
+      resize_keyboard: true,
+      keyboard: [
+        [{ text: '🔎 Pick a group to sweep', request_chat: { request_id: 1, chat_is_channel: false, bot_is_member: true } }],
+        [{ text: CLOSE }],
+      ],
+    },
+  });
 }
 
 export async function privateMessage(message) {
@@ -53,6 +75,13 @@ export async function privateMessage(message) {
 
   const deep = c?.cmd === 'start' && /^(setup|sweep)_(-?\d+)$/.exec(c.args[0] || '');
   if (deep) return startSetup(message, deep[2], deep[1]);
+
+  if (message.chat_shared) return startSetup(message, message.chat_shared.chat_id, 'sweep');
+  if (c?.cmd === 'chats' || c?.cmd === 'scamsweep') return chatPicker(message);
+  if (message.text === CLOSE) {
+    await reply(message, 'Closed. Send /chats to open it again.', { reply_markup: { remove_keyboard: true } });
+    return;
+  }
 
   // A link, or a forwarded message with one: anyone can have it checked.
   const urls = dmUrls(message);

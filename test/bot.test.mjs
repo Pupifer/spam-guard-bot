@@ -333,6 +333,29 @@ console.log('Sweep always ends with a DM');
   check('sweep cannot be queued: says so', lastText(111).includes("couldn't start") && lastText(111).includes('TASK_NOT_FOUND'), lastText(111));
 }
 
+console.log('/chats picker in a DM');
+{
+  const saved = botRights;
+  botRights = { status: 'administrator', can_restrict_members: true, can_delete_messages: true };
+  for (const cmd of ['/chats', '/scamsweep']) {
+    reset(); await message(msg(user(111), DM(111), cmd));
+    const b = sends(111)[0]?.params.reply_markup?.keyboard?.[0]?.[0]?.request_chat;
+    check(`${cmd}: Telegram's picker, only groups the bot is in`, b?.bot_is_member === true && b?.chat_is_channel === false, b);
+  }
+  const pick = (id) => message(msg(user(id), DM(id), undefined, { chat_shared: { request_id: 1, chat_id: GROUP.id } }));
+  const q = () => M.enqueued.filter((e) => e.name === 'sweep');
+  reset(); await pick(111);
+  check('admin picks a group: sweep starts, reports to them', q().length === 1 && q()[0].input.chatId === GROUP.id && q()[0].input.reportTo === 111);
+  reset(); await pick(333);
+  check('non-admin picks a group: refused', q().length === 0 && lastText(333).includes('Only admins'));
+  botRights = { status: 'member' };
+  reset(); await pick(111);
+  check('bot not an admin there: says why, no sweep', q().length === 0 && lastText(111).includes('need to be an admin'), lastText(111));
+  reset(); await message(msg(user(111), DM(111), '✖️ Close'));
+  check('Close removes the button', sends(111)[0]?.params.reply_markup?.remove_keyboard === true);
+  botRights = saved;
+}
+
 console.log('/chatid');
 {
   const saved = botRights;
