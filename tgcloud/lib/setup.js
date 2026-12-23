@@ -1,11 +1,11 @@
-// Self-service setup: say hello in the group, DM the admin who added the bot a checklist of
-// the rights it still needs, tick items off as they're granted, then run a one-time scam sweep.
+// Setup. The bot works as a regular member: it warns the chat about listed accounts and bad
+// links. Admin rights are an optional upgrade that lets it remove them itself.
+// When added, it says hello and DMs the admin who added it an optional checklist of the rights
+// that let it act, which ticks itself off as they're granted. The one-time scam sweep runs
+// when it first becomes an admin (on add, or on the promotion), which needs no record.
 //
-// Nothing is stored. The checklist DM's message id is kept in the cache for a day so it can
-// be edited in place; if the cache forgets it, a fresh checklist is sent instead.
-// The sweep needs no "already done" flag: it starts only on the update where the last missing
-// right is granted (Telegram sends the old and new rights), or when the bot is added with all
-// of them already.
+// Nothing about the chat is stored. The checklist DM's message id is kept in the cache for a
+// day so it can be edited in place; if the cache forgets it, a fresh checklist is sent.
 import { api, cache, tasks } from 'sdk';
 import { NEEDED_RIGHTS, LEARN_MORE_URL, LISTS, NEW_DOMAIN_DAYS } from './config.js';
 import { esc, send, me } from './util.js';
@@ -29,34 +29,44 @@ async function setupLink(chatId) {
 
 export async function hello(chat, rights) {
   const bot = await me();
+  const acts = allSet(rights);
+  const sees = rights.admin || bot.readsAll; // a non-admin bot only sees messages with privacy mode off
   const listNames = LISTS.map((l) => l.name).join(' and ');
-  let text =
-    `👋 Hi, I'm <b>${esc(bot.first_name)}</b>! I help keep this chat free of spammers and scams:\n` +
-    `• Everyone who joins is checked against the ${esc(listNames)} spam lists. Listed accounts are removed, and I'll say so here.\n` +
-    `• Links to known scam or malware sites` + (NEW_DOMAIN_DAYS ? `, or to websites created in the last ${NEW_DOMAIN_DAYS} days,` : '') +
-    ` are removed. Short links are followed to where they really go.\n` +
-    `• Type <b>@admin</b> to call the admins.\n\n` +
-    `I don't store anything about this chat or its members. <a href="${esc(LEARN_MORE_URL)}">Learn more</a>`;
+  const newSites = NEW_DOMAIN_DAYS ? `, or to websites created in the last ${NEW_DOMAIN_DAYS} days` : '';
+  const lines = [
+    `👋 Hi, I'm <b>${esc(bot.first_name)}</b>! I help keep this chat free of spammers and scams:`,
+    `• Everyone who joins is checked against the ${esc(listNames)} spam lists. ` +
+      (acts ? "Listed accounts are removed, and I'll say so here." : "If someone's listed, I'll warn the chat."),
+    sees
+      ? `• Links to known scam or malware sites${newSites} ${acts ? 'are removed' : 'get a warning'}. Short links are followed to where they really go.`
+      : "• I can't see messages here yet, so link checks are off. Make me an admin to turn them on.",
+    sees ? '• Type <b>@admin</b> to call the admins.' : '• Type /admin to call the admins.',
+    ...(rights.admin ? [] : ["• Once I'm an admin, I'll also check whether anyone already here is on a spam list."]),
+    '',
+    `I don't store anything about this chat or its members. <a href="${esc(LEARN_MORE_URL)}">Learn more</a>`,
+  ];
   const extra = {};
-  if (!allSet(rights)) {
-    text += "\n\n🔧 Admins: I still need a couple of permissions. Until then I'll warn the chat about listed accounts and bad links, but I can't remove them.";
-    extra.reply_markup = { inline_keyboard: [[{ text: '🔧 Finish setup', url: await setupLink(chat.id) }]] };
+  if (!acts) {
+    lines.push('', '💡 Admins: I work fine as a regular member and will warn the chat. ' +
+      'Make me an admin with "Ban users" and "Delete messages" and I\'ll remove spammers and bad links myself.');
+    extra.reply_markup = { inline_keyboard: [[{ text: '⚙️ Let me remove things', url: await setupLink(chat.id) }]] };
   }
-  try { await send(chat.id, text, extra); } catch (e) { console.warn('hello failed', e.description || e.message); }
+  try { await send(chat.id, lines.join('\n'), extra); } catch (e) { console.warn('hello failed', e.description || e.message); }
 }
 
 function checklistText(title, rights) {
-  const lines = [`🔧 <b>Setting up ${esc(title)}</b>`, ''];
-  for (const n of NEEDED_RIGHTS) lines.push(`${rights[n.key] ? '✅' : '⬜️'} ${n.label}`);
+  const lines = [`⚙️ <b>${esc(title)}</b>`, ''];
   if (allSet(rights)) {
-    lines.push('', "🎉 All set! I'm now protecting the chat.");
-  } else {
-    lines.push('',
-      'How: open the group → tap its name → <b>Administrators</b> (or Edit → Administrators) → ' +
-      (rights.admin ? 'tap me and turn on the missing switches.' : '<b>Add Admin</b> → pick me → turn on "Ban users" and "Delete messages".'),
-      '', "Until then I'll still warn the chat about listed accounts and bad links, but I can't remove them.",
-      'This list updates by itself as you go.');
+    for (const n of NEEDED_RIGHTS) lines.push(`✅ ${n.label}`);
+    lines.push('', "🎉 Done! I'll now remove listed accounts and bad links myself, and tell the chat when I do.");
+    return lines.join('\n');
   }
+  lines.push("I'm already warning the chat about listed accounts and bad links. If you'd like me to remove them myself, turn these on:", '');
+  for (const n of NEEDED_RIGHTS) lines.push(`${rights[n.key] ? '✅' : '⬜️'} ${n.label}`);
+  lines.push('',
+    'How: open the group → tap its name → <b>Administrators</b> (or Edit → Administrators) → ' +
+    (rights.admin ? 'tap me and turn on the missing switches.' : '<b>Add Admin</b> → pick me → turn on "Ban users" and "Delete messages".'),
+    '', "This is optional. The list updates by itself as you go.");
   return lines.join('\n');
 }
 
@@ -98,7 +108,7 @@ export async function rightsChanged(chat, rights, byUser) {
   return null;
 }
 
-// Run the one-time scam sweep, reporting to the first of `adminIds` the bot can DM.
+// Run the one-time scam sweep (when the bot first becomes an admin), reporting to the first of `adminIds` the bot can DM.
 // If it can't DM any of them, post a button in the group that an admin can tap to get it.
 export async function startSweep(chat, adminIds) {
   for (const id of [...new Set(adminIds.filter(Boolean))]) {

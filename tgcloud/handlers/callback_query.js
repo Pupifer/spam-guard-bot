@@ -36,7 +36,7 @@ export default async function (cb, ctx) {
     const user = target?.user || { id: userId, first_name: String(userId) };
     const gone = !target || ['left', 'kicked'].includes(target.status);
     if (!gone) {
-      if (!(await kick(chatId, userId))) return answer(cb, 'I couldn\'t remove them. Do I still have "Ban users"?', true);
+      if (!(await kick(chatId, userId))) return answer(cb, 'I can\'t remove people there. Make me an admin with "Ban users" first, or remove them by hand.', true);
       const src = await checkUser(userId);
       await send(chatId, `🛡️ Removed ${mention(user)}` +
         (src ? `: they're on the <b>${esc(src.name)}</b> spam list.` : ' after a scam sweep.') +

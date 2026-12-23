@@ -38,7 +38,7 @@ export async function me() {
   const hit = await cache.get('me');
   if (hit) return hit;
   const u = await api.getMe();
-  const slim = { id: u.id, username: u.username, first_name: u.first_name };
+  const slim = { id: u.id, username: u.username, first_name: u.first_name, readsAll: !!u.can_read_all_group_messages };
   await cache.set('me', slim, { ttl: 86400 });
   return slim;
 }
@@ -47,10 +47,26 @@ export function isInChat(m) {
   return ['member', 'administrator', 'creator'].includes(m.status) || (m.status === 'restricted' && m.is_member);
 }
 
-// Asked live every time: is this person an admin of that chat?
+// Asked live every time: is this person an admin of that chat? Uses the admin list, which
+// works even when the bot isn't an admin (looking up other members may not).
 export async function isAdminOf(chatId, userId) {
   try {
-    const m = await api.getChatMember({ chat_id: chatId, user_id: userId });
+    const admins = await api.getChatAdministrators({ chat_id: chatId });
+    return admins.some((a) => a.user.id === Number(userId));
+  } catch {
+    try {
+      const m = await api.getChatMember({ chat_id: chatId, user_id: userId });
+      return m.status === 'administrator' || m.status === 'creator';
+    } catch {
+      return false;
+    }
+  }
+}
+
+// Is the bot itself an admin there? (A bot can always look itself up.)
+export async function botIsAdmin(chatId) {
+  try {
+    const m = await api.getChatMember({ chat_id: chatId, user_id: (await me()).id });
     return m.status === 'administrator' || m.status === 'creator';
   } catch {
     return false;

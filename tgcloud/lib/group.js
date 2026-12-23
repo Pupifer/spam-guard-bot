@@ -1,10 +1,6 @@
 // What happens in groups: join checks, @admin, and link checks. All live; nothing stored.
 import { api } from 'sdk';
-import { esc, mention, defang, reply, send, isAdminOf, me } from './util.js';
-
-async function botIsAdmin(chatId) {
-  return isAdminOf(chatId, (await me()).id);
-}
+import { esc, mention, defang, reply, send, isAdminOf, botIsAdmin } from './util.js';
 import { checkUser, kick, announceRemoval, announceCantRemove } from './lists.js';
 import { extractUrls, checkLinks } from './links.js';
 

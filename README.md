@@ -2,53 +2,54 @@
 
 A small Telegram group bot that keeps spammers and scam links out of a chat. It runs on [Telegram Serverless](https://core.telegram.org/bots/serverless), so there's no server to look after. It keeps no chat data and no per-chat settings: it only acts on what it sees as it happens.
 
-## What it does
+## Two ways to run it
 
-- **Checks everyone who joins** against the spam lists ([Countersign](https://countersign.chat) and [CAS](https://cas.chat)).
-  - Listed accounts are removed, and the bot says so in the chat, with a link for appealing a mistake.
-  - Listed people who ask to join through an approval link are declined.
-  - Someone an admin adds by hand is still checked, but not removed. If they're listed, the bot tells the chat and DMs that admin, with a button to remove them.
-- **Removes bad links.** A link is removed if it's flagged by [Google Safe Browsing](https://developers.google.com/safe-browsing) or [URLhaus](https://urlhaus.abuse.ch), or if the site was created in the last 30 days.
-  - Short links (bit.ly, tinyurl and others) are followed first, to see where they really go.
-  - The chat is told what was removed and from whom. The domain is written so it can't be clicked, e.g. `evil[.]example`.
-  - Edited messages and links hidden behind text are checked too. Admins' links aren't checked.
-  - Links found to be bad are remembered for up to a week, shared across every chat, so a repost is removed without new lookups. Clean links aren't remembered: they're checked fresh each time.
-- **`@admin`.** Typing `@admin` mentions every admin, so they all get a notification.
-- **Sets itself up.** When added to a group, the bot:
-  1. posts a hello explaining what it does;
-  2. DMs the admin who added it a checklist of the permissions it still needs;
-  3. ticks each item off as it's granted;
-  4. once everything is set, runs a one-time scam sweep and sends the results to that admin.
+**As a regular member (no admin rights needed).** The bot watches and warns. It tells the chat when someone on a spam list joins, and replies to messages with bad links so nobody opens them. Admins do the removing. This is the easy way into a group: nobody has to hand a bot admin powers.
 
-## Without full permissions
-
-The bot still helps when it isn't fully set up. It just warns instead of acting:
+**As an admin with "Ban users" and "Delete messages".** The bot removes listed accounts and bad links itself, and tells the chat when it does.
 
 | Bot's status in the group | Listed person joins | Bad link posted |
 |---|---|---|
 | Admin with "Ban users" and "Delete messages" | Removed, and the chat is told | Deleted, and the chat is told |
-| Admin without one of those | "Heads up: X is on a spam list, an admin should remove them" | Replies "Careful: this link is…, an admin should delete it" |
-| Not an admin | Same warning (seen through the "X joined" notice) | Same warning, but only if privacy mode is off (see Deploying) |
+| Admin missing one of those | "⚠️ Heads up: X is on a spam list. I can't remove them, so an admin should." | Replies "⚠️ Careful: this link is… An admin should delete this message." |
+| Regular member | Same warning (seen through the "X joined" notice) | Same warning, **if privacy mode is off** (see Deploying) |
 
 Each warning also says which permission would let the bot handle it itself.
 
+## What it does
+
+- **Checks everyone who joins** against the spam lists ([Countersign](https://countersign.chat) and [CAS](https://cas.chat)).
+  - Listed accounts are removed (or the chat is warned), with a link for appealing a mistake.
+  - Listed people who ask to join through an approval link are declined. This needs admin rights.
+  - Someone an admin adds by hand is still checked, but not removed. If they're listed, the bot tells the chat and DMs that admin, with a button to remove them.
+- **Checks links** against [Google Safe Browsing](https://developers.google.com/safe-browsing) and [URLhaus](https://urlhaus.abuse.ch), and flags sites created in the last 30 days.
+  - Short links (bit.ly, tinyurl and others) are followed first, to see where they really go.
+  - The chat is told what was flagged and who posted it. The domain is written so it can't be clicked, e.g. `evil[.]example`.
+  - Edited messages and links hidden behind text are checked too. Admins' links aren't checked.
+  - Links found to be bad are remembered for up to a week, shared across every chat, so a repost is handled without new lookups. Clean links aren't remembered: they're checked fresh each time.
+- **`@admin`.** Typing `@admin` (or `/admin`) mentions every admin, so they all get a notification.
+- **One-time scam sweep** when it first becomes an admin in a group. It looks up everyone on the downloaded lists (Countersign) in the group to catch listed people who were already members. It needs admin because Telegram only reliably lets admin bots look up other members. The results go by DM to an admin.
+
 ## Setup flow
 
-1. **Add the bot to the group.** It posts a hello. If permissions are missing, the hello has a **🔧 Finish setup** button.
-2. **Checklist.** The admin who added it gets a DM:
+1. **Add the bot to the group.** It posts a hello saying what it does in that group:
+   - It warns or removes, depending on its permissions.
+   - If it's a regular member with privacy mode on, it can't see messages, so it says link checks are off. You can still type `/admin`.
+   - If it isn't an admin, the hello has a **⚙️ Let me remove things** button.
+2. **Scam sweep.** It runs once per group, when the bot first becomes an admin: right away if it's added as one, otherwise when it's promoted. Telegram reports the old and new status on every change, so nothing has to be remembered. Getting more rights later doesn't rerun it, and there's no command for it.
+   - The report has a **🚫 Remove** button for each match. Nobody is removed unless an admin taps one, and the chat is told when they do.
+   - The buttons only work once the bot has "Ban users"; the report says so if it doesn't.
+   - The report goes to the admin with the setup checklist, or else the admin who promoted the bot. If neither can get a DM (bots can only message people who have started a chat with them), the bot posts a **🔎 Get scam sweep results** button in the group. The admin who taps it gets the results.
+3. **Optional checklist.** The same admin gets a DM listing the rights that let the bot act, not just warn:
    ```
-   🔧 Setting up My Chat
+   ⚙️ My Chat
+   I'm already warning the chat… If you'd like me to remove them myself, turn these on:
    ✅ Make me an admin
    ⬜️ Turn on "Ban users"
    ✅ Turn on "Delete messages"
    ```
-   It updates by itself as rights are granted. There's also a **🔄 Check again** button.
-3. **If the DM can't be delivered.** Bots can only message people who have started a chat with them. If the admin hasn't, they tap **Finish setup** in the group; it opens a DM with the bot, and the checklist arrives there.
-4. **Scam sweep.** When every box is ticked, the bot looks up every ID on the downloaded lists (Countersign) in that group. This catches listed people who were already members.
-   - The report goes to the admin by DM, with a **🚫 Remove** button for each match.
-   - Nobody is removed unless the admin taps a button. When they do, the chat is told.
-   - The sweep runs once per group, at the moment the last missing permission is granted (or when the bot is added with all of them). Telegram reports the old and new permissions on every change, so no record of the sweep is needed. Later permission changes, **Check again** and **Finish setup** don't start it again, and there's no command for it.
-   - If the bot can't DM anyone at that moment, it posts a **🔎 Get scam sweep results** button in the group. The admin who taps it gets the results.
+   - It ticks itself off as rights are granted. There's also a **🔄 Check again** button.
+   - Admins who didn't get it can tap **Let me remove things** in the group.
 
 ## What's stored
 
@@ -76,7 +77,9 @@ Cache entries can disappear at any time, and the bot still works when they do. A
 
 You need Node.js 18+ and a bot from [@BotFather](https://t.me/BotFather) with **Serverless** turned on.
 
-In @BotFather, also turn **privacy mode off** (`/setprivacy` → Disable). Without this, a bot that isn't an admin can't see ordinary messages, so it can't warn about links. Admin bots see everything either way. Telegram may only apply the change to groups the bot is added to afterwards, so remove and re-add the bot anywhere it was already a member.
+In @BotFather, also turn **privacy mode off** (`/setprivacy` → Disable). This is what lets the bot check links and see `@admin` as a regular member. With privacy mode on, it only sees ordinary messages in groups where it's an admin. Telegram may only apply the change to groups the bot is added to afterwards, so remove and re-add the bot anywhere it was already a member.
+
+One tradeoff: with privacy mode off, every message in every group runs the bot, and members can see that it has access to messages.
 
 ```sh
 npm install
@@ -113,7 +116,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 74 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 79 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 

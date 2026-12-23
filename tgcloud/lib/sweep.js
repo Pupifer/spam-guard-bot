@@ -5,7 +5,7 @@
 import { api, tasks } from 'sdk';
 import { LISTS } from './config.js';
 import { downloadList } from './lists.js';
-import { esc, displayName, send, isInChat } from './util.js';
+import { esc, displayName, send, isInChat, me } from './util.js';
 
 const PER_RUN = 100;
 
@@ -68,7 +68,16 @@ async function report(st) {
   const tail = [`Checked ${st.checked} listed IDs (${mins} min). Only full lists can be swept; ` +
     `${LISTS.filter((l) => l.kind === 'lookup').map((l) => l.name).join(', ') || 'lookup lists'} is checked as people join.`];
   if (st.failed) tail.push(`⚠️ ${st.failed} lookup${st.failed === 1 ? '' : 's'} failed (${st.errors.map(esc).join('; ')}).`);
-  if (removable.length) tail.push('Nobody has been removed. Tap a button to remove someone; the chat will be told.');
+  let canBan = false;
+  try {
+    const mine = await api.getChatMember({ chat_id: st.chatId, user_id: (await me()).id });
+    canBan = mine.status === 'creator' || (mine.status === 'administrator' && !!mine.can_restrict_members);
+  } catch {}
+  if (removable.length) {
+    tail.push(canBan
+      ? 'Nobody has been removed. Tap a button to remove someone; the chat will be told.'
+      : 'Nobody has been removed. The buttons will work once I\'m an admin there with "Ban users"; until then an admin can remove them by hand.');
+  }
   if (removable.length > 20) tail.push(`Buttons are shown for the first 20; remove the other ${removable.length - 20} from the member list.`);
 
   const LIMIT = 3900;
