@@ -33,7 +33,7 @@ export async function hello(chat, rights) {
   const acts = allSet(rights);
   const sees = rights.admin || bot.readsAll; // a non-admin bot only sees messages with privacy mode off
   const listNames = LISTS.map((l) => l.name).join(' and ');
-  const newSites = NEW_DOMAIN_DAYS ? `, or to websites created in the last ${NEW_DOMAIN_DAYS} days` : '';
+  const newSites = NEW_DOMAIN_DAYS ? `, or to websites with domains registered in the last ${NEW_DOMAIN_DAYS} days` : '';
   const lines = [
     `👋 Hi, I'm <b>${esc(bot.first_name)}</b>! I help keep this chat free of spammers and scams:`,
     `• Everyone who joins is checked against the ${esc(listNames)} spam lists. ` +

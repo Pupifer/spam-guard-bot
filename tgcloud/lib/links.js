@@ -208,7 +208,7 @@ export async function inspectLinks(urls) {
         if (!d || OLD_DOMAINS.has(d) || SHORTENERS.has(d)) continue;
         days = await domainAgeDays(d);
         if (days != null && days < NEW_DOMAIN_DAYS) {
-          reason = `a website created ${days} day${days === 1 ? '' : 's'} ago`; flaggedUrl = u;
+          reason = `a domain registered ${days} day${days === 1 ? '' : 's'} ago`; flaggedUrl = u;
           it.ttl = (NEW_DOMAIN_DAYS - days) * 86400; // stop remembering it once the site is old enough
           break;
         }

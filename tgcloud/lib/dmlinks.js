@@ -44,8 +44,8 @@ function cleanLine(c) {
   const why = [];
   if (passed.length) why.push(`not flagged by ${passed.join(' or ')}`);
   if (c.longEstablished) why.push('a well-known site');
-  else if (c.days != null) why.push(`the site is ${age(c.days)} old`);
-  else if (NEW_DOMAIN_DAYS > 0) why.push("I couldn't find out how old the site is");
+  else if (c.days != null) why.push(`the domain is ${age(c.days)} old`);
+  else if (NEW_DOMAIN_DAYS > 0) why.push("I couldn't find out how old the domain is");
   const because = why.join('; ');
 
   const odd = [...new Set([...oddities(c.url), ...oddities(c.dest)])];

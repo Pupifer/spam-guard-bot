@@ -212,7 +212,7 @@ reset(); await message(urlMsg(user(44444444), 'go http://malware.example/a.apk',
 check('URLhaus link removed', calls('deleteMessage').length === 1);
 reset(); await message(urlMsg(user(44444444), 'win bit.ly/scam', 'bit.ly/scam'));
 const st = lastText(GROUP.id);
-check('short link followed to 5-day-old site, removed', calls('deleteMessage').length === 1 && st.includes('bit[.]ly') && st.includes('brandnew[.]xyz') && st.includes('5 days ago'), st);
+check('short link followed to 5-day-old site, removed', calls('deleteMessage').length === 1 && st.includes('bit[.]ly') && st.includes('brandnew[.]xyz') && st.includes('a domain registered 5 days ago'), st);
 check('unshorten used HEAD', calls('FETCH').some((c) => /bit\.ly/.test(c.params.url) && c.params.init.method === 'HEAD'));
 reset(); await message(urlMsg(user(44444444), 'ok bit.ly/fine', 'bit.ly/fine'));
 check('short link to old clean site allowed', calls('deleteMessage').length === 0);
@@ -417,7 +417,7 @@ console.log('Links by DM');
   const dm = (from, text, url, extra = {}) => msg(user(from), DM(from), text, { entities: [{ type: 'url', offset: text.indexOf(url), length: url.length }], ...extra });
   const ask = async (m) => { reset(); await cache.delete('dmlinks:' + m.from.id); await message(m); return lastText(m.from.id); };
   let t = await ask(dm(333, 'is https://oldsite.com/x ok?', 'https://oldsite.com/x'));
-  check('clean link: safe, with reasons', t.includes('Looks safe') && t.includes('Google Safe Browsing or URLhaus') && t.includes('years old') && t.includes('oldsite[.]com'), t);
+  check('clean link: safe, with reasons', t.includes('Looks safe') && t.includes('Google Safe Browsing or URLhaus') && t.includes('the domain is') && t.includes('years old') && t.includes('oldsite[.]com'), t);
   t = await ask(dm(333, 'https://evil.example/dm', 'https://evil.example/dm'));
   check('bad link: says why', t.includes('Looks bad') && t.includes('Google Safe Browsing') && !t.includes('Looks safe'), t);
   t = await ask(dm(333, 'bit.ly/scam', 'bit.ly/scam'));

@@ -2,7 +2,7 @@
 
 **[@pupfurryscambot](https://t.me/pupfurryscambot)** is a small, free Telegram group bot that keeps spammers and scam links out of a chat. [Add it to your group](https://t.me/pupfurryscambot?startgroup=true) · [About the bot](https://pupifer.com/scam-bot)
 
-It runs on [Telegram Serverless](https://core.telegram.org/bots/serverless), so there's no server to look after. It keeps no chat data and no per-chat settings: it only acts on what it sees as it happens.
+It runs on [Telegram Serverless](https://core.telegram.org/bots/serverless), so there's no server to look after. It keeps no member lists, no messages and no per-chat settings: it acts on what it sees as it happens. The few things it does keep are listed under [What's stored](#whats-stored).
 
 Questions? Message [@pupifer_dog](https://t.me/pupifer_dog) on Telegram.
 
@@ -26,7 +26,7 @@ Each warning also says which permission would let the bot handle it itself.
   - Listed accounts are removed (or the chat is warned), with a link for appealing a mistake.
   - Listed people who ask to join through an approval link are declined. This needs admin rights.
   - Someone an admin adds by hand is still checked, but not removed. If they're listed, the bot tells the chat and DMs that admin, with a button to remove them.
-- **Checks links** against [Google Safe Browsing](https://developers.google.com/safe-browsing) and [URLhaus](https://urlhaus.abuse.ch), and flags sites created in the last 30 days.
+- **Checks links** against [Google Safe Browsing](https://developers.google.com/safe-browsing) and [URLhaus](https://urlhaus.abuse.ch), and flags websites with domains registered in the last 30 days. Transferring or renewing a domain, or changing its details, doesn't reset that date.
   - Short links (bit.ly, tinyurl and others) are followed first, to see where they really go.
   - The chat is told what was flagged and who posted it. The domain is written so it can't be clicked, e.g. `evil[.]example`.
   - Edited messages and links hidden behind text are checked too. Bad links from admins get a warning reply but are never deleted.
@@ -61,20 +61,31 @@ Each warning also says which permission would let the bot handle it itself.
 
 ## What's stored
 
-No chat data and no per-chat settings: nothing about a group's members, messages or configuration. The only things kept are about the bot itself, its owner, public lists, or its own DMs:
+No member lists, no messages and no per-chat settings. This is everything it keeps:
 
 | What | Where | How long |
 |---|---|---|
 | Owner's Telegram ID, Google Safe Browsing key, URLhaus key | `kv` | Until changed |
 | A copy of each downloaded spam list (public data) | `cache` | 4 hours |
-| The ID of the setup checklist DM, so it can be edited in place | `cache` | 1 day |
+| The setup checklist DM's ID, with the group's ID and the admin it was sent to, so it can be edited in place | `cache` | 1 day, then deleted automatically |
 | A running sweep's step number, under a random ID (no chat) | `cache` | 1 hour |
 | How many link messages someone has DMed in the last minute | `cache` | 1 minute |
 | **Until Dec 31, 2026 only:** IDs of groups already picked up by the catch-up sweep, so each is swept once | `kv` | Until Dec 31, 2026 |
 | The bot's own name and username | `cache` | 1 day |
-| Links found to be bad, by a hash of the URL only (no chat, no poster) | `cache` | Up to 7 days; a "new website" result only until the site turns 30 days old |
+| Links found to be bad, by a hash of the URL only (no chat, no poster) | `cache` | Up to 7 days; a "new domain" result only until the domain turns 30 days old |
 
 Cache entries can disappear at any time, and the bot still works when they do. A missing checklist ID just means a fresh checklist is sent.
+
+## What it sends outside Telegram
+
+The bot runs on Telegram's servers, but its checks ask outside services:
+
+- **CAS:** the user ID of someone being checked.
+- **Google Safe Browsing and URLhaus:** the link being checked.
+- **RDAP (rdap.org):** the link's domain.
+- **Link shorteners:** the short link, to see where it goes.
+
+Countersign's list is downloaded in full, so nobody's ID is sent there. No message text, names or chat details are sent to any of them.
 
 ## Limits
 
@@ -154,7 +165,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 - `LEARN_MORE_URL`: the "Learn more" link in the hello (currently pupifer.com/scam-bot).
 - `LISTS`: the spam lists. Add a downloaded list (`kind: 'list'`) or a per-person lookup (`kind: 'lookup'`) here.
 - `SHORTENERS`: the short-link domains that get followed.
-- `NEW_DOMAIN_DAYS`: how new a website must be to be flagged (default 30).
+- `NEW_DOMAIN_DAYS`: how recently a domain must have been registered to be flagged (default 30).
 - `OLD_DOMAINS`: big sites that skip the domain-age lookup.
 
 ## Tests
