@@ -107,6 +107,7 @@ Only the owner can set the link-check keys. Telegram doesn't let a bot see who c
    - Secret: the CLI access token from step 1.3
 2. Start the first deploy: **Actions → Test and deploy → Run workflow**. After that, every push to `main` deploys by itself.
 3. Each run shows in the **Actions** tab. If a test fails, nothing is deployed. If the secret is missing, the run says so and skips deploying.
+4. The repo is the source of truth: each deploy replaces whatever is on Telegram with what's in `main`. If you ever deploy from your computer (3B), push the same change to GitHub too, or the next automatic deploy will undo it.
 
 ### 3B. Or deploy from your computer
 

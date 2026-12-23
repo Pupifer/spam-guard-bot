@@ -37,4 +37,7 @@ jobs:
             echo "::warning::TGCLOUD_TOKEN secret isn't set, so the bot wasn't deployed. See README → Deploying."
             exit 0
           fi
-          npx tgcloud push
+          # Each run starts from a fresh checkout with no record of earlier deploys, so --force
+          # is needed after the first one: the repo is the source of truth and overwrites the bot.
+          # (The concurrency group above keeps two deploys from running at once.)
+          npx tgcloud push --force
