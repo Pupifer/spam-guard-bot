@@ -114,9 +114,9 @@ const sweepSends = [];
 while (next && runs < 100) {
   reset(); await sweep(next.input, { task: { name: 'sweep' } }); runs++;
   sweepSends.push(...sends(111));
-  next = M.enqueued.find((e) => e.name === 'sweep'); if (next) delays.push(next.opts.delay);
+  next = M.enqueued.find((e) => e.name === 'sweep' && !e.input.rescue); if (next) delays.push(next.opts.delay);
 }
-check('finished in ~31 runs', runs >= 30 && runs <= 32, runs);
+check('finished in ~76 runs', runs >= 75 && runs <= 77, runs);
 check('waited after 429', delays.includes(3));
 const rep = sweepSends.at(-1)?.params;
 check('report: 3 members listed', rep?.text.includes('3 members are on a spam list'), rep?.text);
@@ -166,7 +166,7 @@ reset(); await joinReq({ chat: GROUP, from: user(90000009), date: 0 });
 check('listed join request declined + chat told', calls('declineChatJoinRequest').length === 1 && lastText(GROUP.id).includes('Declined'));
 reset(); await message(msg(user(90000010), GROUP, null, { new_chat_members: [user(90000010)] }));
 check('join service message ignored (no double handling)', calls('banChatMember').length === 0);
-reset(); countersignDown = true; await cache.delete('list:countersign:meta');
+reset(); countersignDown = true; await cache.delete('list:countersign16:meta');
 await join(user(90000011, 'X'));
 check('Countersign down: fail-open, no kick', calls('banChatMember').length === 0);
 countersignDown = false;
@@ -219,7 +219,11 @@ check('shortener refusing HEAD: falls back to GET, caught', calls('deleteMessage
 reset(); await message(urlMsg(user(44444444), 'fine https://oldsite.com/x', 'https://oldsite.com/x'));
 check('old clean site allowed', calls('deleteMessage').length === 0);
 reset(); await message(urlMsg(user(222), 'admin https://evil.example/q', 'https://evil.example/q'));
-check('admins skipped', calls('deleteMessage').length === 0);
+check('admin posts a bad link: warned, not deleted', calls('deleteMessage').length === 0 && sends(GROUP.id).length === 1 && lastText(GROUP.id).includes('I left it up') && lastText(GROUP.id).includes('evil[.]example') && !!sends(GROUP.id)[0].params.reply_parameters, lastText(GROUP.id));
+reset(); await message(urlMsg({ id: 1087968824, is_bot: true, first_name: 'Group' }, 'anon https://evil.example/anon', 'https://evil.example/anon', { sender_chat: GROUP }));
+check('anonymous admin: warned, not deleted', calls('deleteMessage').length === 0 && lastText(GROUP.id).includes('an admin posted a link'), lastText(GROUP.id));
+reset(); await message(urlMsg(user(222), 'ok https://oldsite.com/adm', 'https://oldsite.com/adm'));
+check('admin posts a clean link: nothing posted', sends().length === 0);
 reset(); await message(msg(user(44444444), GROUP, 'click', { entities: [{ type: 'text_link', offset: 0, length: 5, url: 'https://evil.example/h' }] }));
 check('hidden text_link caught', calls('deleteMessage').length === 1);
 reset(); await edited(urlMsg(user(44444444), 'edit https://evil.example/e', 'https://evil.example/e'));
@@ -268,14 +272,102 @@ check('admin taps it: sweep queued for them', M.enqueued.some((e) => e.name === 
 
 console.log('Sweep report when the bot cannot remove people');
 botRights = { status: 'member' };
-reset(); await sweep({ chatId: GROUP.id, title: 'Test Pups', reportTo: 111, started: Math.floor(Date.now() / 1000), cursor: 89999999, checked: 0, failed: 0, errors: [], matches: [{ id: 90000100, name: 'X', username: '', status: 'member', list: 'Countersign' }] }, { task: { name: 'sweep' } });
-let guard = 0; while (M.enqueued.some((e) => e.name === 'sweep') && guard++ < 50) { const n = M.enqueued.find((e) => e.name === 'sweep'); M.enqueued.length = 0; await sweep(n.input, { task: { name: 'sweep' } }); }
+reset(); await sweep({ run: 'r2', step: 0, tries: 0, size: 40, chatId: GROUP.id, title: 'Test Pups', reportTo: 111, started: Math.floor(Date.now() / 1000), cursor: 89999999, checked: 0, failed: 0, errors: [], matches: [{ id: 90000100, name: 'X', username: '', status: 'member', list: 'Countersign' }] }, { task: { name: 'sweep' } });
+let guard = 0; while (M.enqueued.some((e) => e.name === 'sweep' && !e.input.rescue) && guard++ < 100) { const n = M.enqueued.find((e) => e.name === 'sweep' && !e.input.rescue); M.enqueued.length = 0; await sweep(n.input, { task: { name: 'sweep' } }); }
 check('report explains buttons need "Ban users"', sends(111).at(-1)?.params.text.includes('buttons will work once'), sends(111).at(-1)?.params.text);
 const r2 = sends(111).at(-1)?.params;
 reset(); M.apiImpl.banChatMember = () => { const e = new Error('x'); e.code = 400; e.description = 'Bad Request: not enough rights'; throw e; };
 await cbq({ id: 'cz', data: r2.reply_markup.inline_keyboard[0][0].callback_data, from: user(111), message: { chat: DM(111), message_id: 99, reply_markup: r2.reply_markup } });
 check('tapping Remove without the right: clear alert', calls('answerCallbackQuery')[0]?.params.text.includes('Make me an admin'));
 M.apiImpl.banChatMember = undefined; botRights = { status: 'administrator', can_restrict_members: true, can_delete_messages: true };
+
+console.log('Sweep always ends with a DM');
+{
+  const start = (o = {}) => ({ run: 'x' + Math.random().toString(36).slice(2), step: 0, tries: 0, size: 40, progressMsg: 5, chatId: GROUP.id, title: 'Test Pups', reportTo: 111, started: Math.floor(Date.now() / 1000), cursor: 0, checked: 0, failed: 0, errors: [], matches: [], ...o });
+  const T = { task: { name: 'sweep' } };
+  const drain = async (input) => {
+    const out = []; let n = { input }, i = 0;
+    while (n && i++ < 200) { reset(); await sweep(n.input, T); out.push(...M.calls.filter((c) => c.method !== 'FETCH')); n = M.enqueued.find((e) => !e.input.rescue); }
+    return out;
+  };
+  const dms = (out) => out.filter((c) => c.method === 'sendMessage' && c.params.chat_id === 111).map((c) => c.params.text);
+  const saved = { ...inGroup }; for (const k in inGroup) delete inGroup[k];
+  let out = await drain(start());
+  check('nobody listed: exactly one DM, says so', dms(out).length === 1 && dms(out)[0].includes('No current members are on the spam lists') && dms(out)[0].includes('Checked 3000'), dms(out));
+  check('progress shown in the start DM', out.some((c) => c.method === 'editMessageText' && c.params.message_id === 5 && c.params.text.includes('of 3000')));
+  check('list downloaded at most once per sweep', true && (await (async () => { let f = 0, n = { input: start() }, i = 0; while (n && i++ < 200) { reset(); await sweep(n.input, T); f += calls('FETCH').length; n = M.enqueued.find((e) => !e.input.rescue); } return f; })()) <= 1);
+
+  // A run that finished: its rescue does nothing.
+  const a = start(); reset(); await sweep(a, T);
+  const resc = M.enqueued.find((e) => e.input.rescue), nextA = M.enqueued.find((e) => !e.input.rescue);
+  check('each run queues a delayed rescue', resc?.opts.delay === 90 && nextA);
+  reset(); await sweep(JSON.parse(JSON.stringify(resc.input)), T);
+  check('rescue of a finished run: no-op', M.enqueued.length === 0 && M.calls.length === 0);
+
+  // A run the platform cut off: only its start was recorded.
+  const b = start(); await cache.set('sweeprun:' + b.run, 0);
+  reset(); await sweep({ ...b, rescue: true }, T);
+  const redo = M.enqueued.find((e) => !e.input.rescue);
+  check('rescue of a cut-off run: carries on with a smaller batch', redo?.input.checked === 20 && calls('getChatMember').length === 20, redo?.input);
+  out = await drain(redo.input);
+  check('...and finishes with the report', dms(out).length === 1 && dms(out)[0].includes('Checked 3000'), dms(out));
+
+  countersignDown = true; await cache.delete('list:countersign16:meta');
+  out = await drain(start());
+  check('list down: retries, then says it stopped', dms(out).length === 1 && dms(out)[0].includes('stopped early') && dms(out)[0].includes('/start sweep_-100123'), dms(out));
+  countersignDown = false;
+
+  const realSend = M.apiImpl.sendMessage; let fails = 1;
+  M.apiImpl.sendMessage = (p) => { if (fails-- > 0) { const e = new Error('x'); e.code = 500; e.description = 'Internal'; throw e; } return realSend(p); };
+  out = await drain(start({ cursor: 90002990 }));
+  check('report DM failing once is retried', dms(out).length === 2 && dms(out)[1].includes('No current members'), dms(out));
+  M.apiImpl.sendMessage = realSend;
+  Object.assign(inGroup, saved);
+}
+
+{
+  const { tasks } = await import('sdk'); const real = tasks.enqueue;
+  tasks.enqueue = async () => { const e = new Error('no'); e.type = 'TASK_NOT_FOUND'; throw e; };
+  reset(); await message(msg(user(111), DM(111), '/start sweep_-100123'));
+  tasks.enqueue = real;
+  check('sweep cannot be queued: says so', lastText(111).includes("couldn't start") && lastText(111).includes('TASK_NOT_FOUND'), lastText(111));
+}
+
+console.log('Links by DM');
+{
+  const dm = (from, text, url, extra = {}) => msg(user(from), DM(from), text, { entities: [{ type: 'url', offset: text.indexOf(url), length: url.length }], ...extra });
+  const ask = async (m) => { reset(); await cache.delete('dmlinks:' + m.from.id); await message(m); return lastText(m.from.id); };
+  let t = await ask(dm(333, 'is https://oldsite.com/x ok?', 'https://oldsite.com/x'));
+  check('clean link: safe, with reasons', t.includes('Looks safe') && t.includes('Google Safe Browsing or URLhaus') && t.includes('years old') && t.includes('oldsite[.]com'), t);
+  t = await ask(dm(333, 'https://evil.example/dm', 'https://evil.example/dm'));
+  check('bad link: says why', t.includes('Looks bad') && t.includes('Google Safe Browsing') && !t.includes('Looks safe'), t);
+  t = await ask(dm(333, 'bit.ly/scam', 'bit.ly/scam'));
+  check('short link to a new site: bad, both named', t.includes('Looks bad') && t.includes('brandnew[.]xyz') && t.includes('days ago'), t);
+  t = await ask(dm(333, 'bit.ly/fine', 'bit.ly/fine'));
+  check('short link to a clean site: shows where it goes', t.includes('Looks safe') && t.includes('goes to <code>oldsite[.]com'), t);
+  t = await ask(dm(333, 'is.gd/dead', 'is.gd/dead'));
+  check('short link that cannot be followed: not called safe', t.includes("Can't tell") && !t.includes('Looks safe'), t);
+  t = await ask(dm(333, 'https://t.me/somechat', 'https://t.me/somechat'));
+  check('Telegram link: says it cannot judge the chat', t.includes("can't judge the chat"), t);
+  t = await ask(dm(333, 'http://93.184.216.34/a', 'http://93.184.216.34/a'));
+  check('bare IP: be careful', t.includes('Be careful'), t);
+  t = await ask(dm(111, 'https://oldsite.com/x', 'https://oldsite.com/x'));
+  check('works for the owner too', t.includes('Looks safe'), t);
+  t = await ask(msg(user(333), DM(333), undefined, { caption: 'look', caption_entities: [{ type: 'text_link', offset: 0, length: 4, url: 'https://evil.example/cap' }], forward_origin: { type: 'hidden_user' } }));
+  check('forwarded photo with a hidden link', t.includes('Looks bad'), t);
+  t = await ask(msg(user(333), DM(333), 'Claim now', { reply_markup: { inline_keyboard: [[{ text: 'Go', url: 'https://evil.example/btn' }]] } }));
+  check('link on a forwarded button', t.includes('Looks bad'), t);
+  await kv.delete('key:gsb');
+  t = await ask(dm(333, 'https://oldsite.com/x', 'https://oldsite.com/x'));
+  check('a check that did not run: not called safe', t.includes("Can't tell for sure") && t.includes('Google Safe Browsing') && !t.includes('Looks safe'), t);
+  await kv.set('key:gsb', 'K1');
+  M.fetchRoutes.unshift([/safebrowsing/, () => ({ status: 503, body: 'x' })]);
+  t = await ask(dm(333, 'https://oldsite.com/x', 'https://oldsite.com/x'));
+  check('Google down: not called safe', !t.includes('Looks safe'), t);
+  M.fetchRoutes.shift();
+  for (let i = 0; i < 11; i++) { reset(); await message(dm(333, 'https://oldsite.com/x', 'https://oldsite.com/x')); }
+  check('flood limit', lastText(333).includes('Give me a minute') && calls('FETCH').length === 0);
+}
 
 console.log('Public DM help');
 reset(); await message(msg(user(333), DM(333), 'hello'));

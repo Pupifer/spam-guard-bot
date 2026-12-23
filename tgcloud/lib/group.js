@@ -59,15 +59,20 @@ export async function callAdmins(message) {
 }
 
 async function linkCheck(message) {
-  if (message.sender_chat && message.sender_chat.id === message.chat.id) return; // anonymous admin
   if (message.is_automatic_forward) return;                                       // linked channel post
   const urls = extractUrls(message);
   if (!urls.length) return;
-  if (message.from && (await isAdminOf(message.chat.id, message.from.id))) return;
-
   const bad = await checkLinks(urls);
   if (!bad.length) return;
   const who = message.from ? mention(message.from) : esc(message.sender_chat?.title || 'someone');
+
+  // Admins (including anonymous ones, who post as the group) get a warning, never a removal.
+  const anonymous = message.sender_chat?.id === message.chat.id;
+  if (anonymous || (message.from && (await isAdminOf(message.chat.id, message.from.id)))) {
+    await reply(message, `⚠️ Careful: ${anonymous ? 'an admin' : who} posted a link to <code>${esc(defang(bad[0].domain))}</code>, which is ${esc(bad[0].reason)}. ` +
+      `I left it up because an admin posted it. If that wasn't on purpose, please delete it and check that the account hasn't been hacked.`);
+    return;
+  }
   try {
     await api.deleteMessage({ chat_id: message.chat.id, message_id: message.message_id });
   } catch (e) {

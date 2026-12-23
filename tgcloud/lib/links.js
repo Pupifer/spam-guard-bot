@@ -49,7 +49,7 @@ const withScheme = (u) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(u) ? u : 'http://' + 
 
 // Every link in a message or caption, from Telegram's own entity parsing (this also
 // catches links hidden behind text).
-export function extractUrls(msg) {
+export function extractUrls(msg, limit = 10) {
   const out = [];
   const scan = (text, entities) => {
     if (!text || !entities) return;
@@ -60,7 +60,7 @@ export function extractUrls(msg) {
   };
   scan(msg.text, msg.entities);
   scan(msg.caption, msg.caption_entities);
-  return [...new Set(out.map(withScheme))].slice(0, 10);
+  return [...new Set(out.map(withScheme))].slice(0, limit);
 }
 
 // Where a short link really goes. A HEAD request is made from Telegram's servers and
@@ -95,13 +95,13 @@ async function safeBrowsing(urls, key) {
         },
       }),
     });
-    if (!res.ok) { console.warn('safe browsing HTTP', res.status); return new Map(); }
+    if (!res.ok) { console.warn('safe browsing HTTP', res.status); return null; }
     const hits = new Map();
     for (const m of (await res.json()).matches || []) hits.set(m.threat?.url, m.threatType);
     return hits;
   } catch (e) {
     console.warn('safe browsing failed', e.message);
-    return new Map();
+    return null;
   }
 }
 
@@ -131,14 +131,21 @@ async function domainAgeDays(domain) {
   }
 }
 
-// Check the links in a message. Returns [{ url, domain, reason }] for the bad ones.
+// Check the links in a group message. Returns [{ url, domain, via, reason }] for the bad ones.
 // If a service can't be reached, the link gets through (fail-open).
 export async function checkLinks(urls) {
-  if (!urls.length) return [];
+  return (await inspectLinks(urls)).bad;
+}
+
+// The full result: `bad` as above, and `clean` for the rest, saying which checks really ran:
+// [{ url, dest, unresolved, google, urlhaus, days, longEstablished }]
+export async function inspectLinks(urls) {
+  if (!urls.length) return { bad: [], clean: [] };
   const [gsbKey, uhKey] = await kv.getMany(['key:gsb', 'key:urlhaus']);
 
   // Links already known to be bad are removed straight away.
   const bad = [];
+  const clean = [];
   const fresh = [];
   for (const url of urls) {
     const known = await cache.get(badKey(url));
@@ -150,10 +157,11 @@ export async function checkLinks(urls) {
   const items = [];
   for (const url of fresh) {
     const host = hostOf(url);
-    const item = { url, host, chain: [url], via: null };
+    const item = { url, host, chain: [url], via: null, unresolved: false };
     if (host && SHORTENERS.has(registrable(host) || host)) {
       const dest = await unshorten(url);
       if (dest) { item.chain.push(dest); item.via = host; }
+      else item.unresolved = true;
     }
     items.push(item);
   }
@@ -168,22 +176,26 @@ export async function checkLinks(urls) {
     await rememberBad([it.url], v, BAD_TTL);
   }
 
-  const gsb = gsbKey && toCheck.length ? await safeBrowsing([...new Set(toCheck.flatMap((i) => i.chain))], gsbKey) : new Map();
+  const gsb = gsbKey && toCheck.length ? await safeBrowsing([...new Set(toCheck.flatMap((i) => i.chain))], gsbKey) : null;
 
   for (const it of toCheck) {
     let reason = null;
+    let uhOk = !!uhKey;
+    let days = null;
     let flaggedUrl = it.chain[it.chain.length - 1];
     for (const u of it.chain) {
-      if (gsb.has(u)) { reason = `flagged by Google Safe Browsing (${String(gsb.get(u)).toLowerCase().replace(/_/g, ' ')})`; flaggedUrl = u; break; }
+      if (gsb?.has(u)) { reason = `flagged by Google Safe Browsing (${String(gsb.get(u)).toLowerCase().replace(/_/g, ' ')})`; flaggedUrl = u; break; }
     }
     if (!reason && uhKey) {
       for (const u of it.chain) {
         const r = await urlhaus('url', 'url', u, uhKey);
+        if (!r) uhOk = false;
         if (r && r.query_status === 'ok') { reason = 'a known malware link (URLhaus)'; flaggedUrl = u; break; }
         const h = hostOf(u);
         const d = registrable(h);
         if (h && !(d && OLD_DOMAINS.has(d)) && !SHORTENERS.has(d || h)) {
           const hr = await urlhaus('host', 'host', h, uhKey);
+          if (!hr) uhOk = false;
           if (hr && hr.query_status === 'ok' && (hr.urls || []).some((x) => x.url_status === 'online')) {
             reason = 'a site that is serving malware (URLhaus)'; flaggedUrl = u; break;
           }
@@ -194,7 +206,7 @@ export async function checkLinks(urls) {
       for (const u of it.chain) {
         const d = registrable(hostOf(u));
         if (!d || OLD_DOMAINS.has(d) || SHORTENERS.has(d)) continue;
-        const days = await domainAgeDays(d);
+        days = await domainAgeDays(d);
         if (days != null && days < NEW_DOMAIN_DAYS) {
           reason = `a website created ${days} day${days === 1 ? '' : 's'} ago`; flaggedUrl = u;
           it.ttl = (NEW_DOMAIN_DAYS - days) * 86400; // stop remembering it once the site is old enough
@@ -208,7 +220,13 @@ export async function checkLinks(urls) {
       bad.push({ url: it.url, ...v });
       await rememberBad([it.url], v, it.ttl || BAD_TTL);
       if (flaggedUrl !== it.url) await rememberBad([flaggedUrl], { domain, via: null, reason }, it.ttl || BAD_TTL);
+    } else {
+      const dest = it.chain[it.chain.length - 1];
+      clean.push({
+        url: it.url, dest, unresolved: it.unresolved, google: !!gsb, urlhaus: uhOk, days,
+        longEstablished: OLD_DOMAINS.has(registrable(hostOf(dest))),
+      });
     }
   }
-  return bad;
+  return { bad, clean };
 }

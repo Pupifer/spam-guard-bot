@@ -29,10 +29,11 @@ Each warning also says which permission would let the bot handle it itself.
 - **Checks links** against [Google Safe Browsing](https://developers.google.com/safe-browsing) and [URLhaus](https://urlhaus.abuse.ch), and flags sites created in the last 30 days.
   - Short links (bit.ly, tinyurl and others) are followed first, to see where they really go.
   - The chat is told what was flagged and who posted it. The domain is written so it can't be clicked, e.g. `evil[.]example`.
-  - Edited messages and links hidden behind text are checked too. Admins' links aren't checked.
+  - Edited messages and links hidden behind text are checked too. Bad links from admins get a warning reply but are never deleted.
   - Links found to be bad are remembered for up to a week, shared across every chat, so a repost is handled without new lookups. Clean links aren't remembered: they're checked fresh each time.
+- **Checks links by DM.** Anyone can send or forward the bot a link and it replies with a verdict (looks safe, be careful, looks bad, or can't tell) and why. If a check couldn't run, it says so instead of calling the link safe. Up to 5 links per message and 10 messages a minute per person.
 - **`@admin`.** Typing `@admin` (or `/admin`) mentions every admin, so they all get a notification.
-- **One-time scam sweep** when it first becomes an admin in a group. It looks up everyone on the downloaded lists (Countersign) in the group to catch listed people who were already members. It needs admin because Telegram only reliably lets admin bots look up other members. The results go by DM to an admin.
+- **One-time scam sweep** when it first becomes an admin in a group. It looks up everyone on the downloaded lists (Countersign) in the group to catch listed people who were already members. It needs admin because Telegram only reliably lets admin bots look up other members. The results go by DM to an admin, including when nobody is listed. Failed or cut-off batches are redone; if it can't finish, the DM says so.
 
 ## Setup flow
 
@@ -40,7 +41,7 @@ Each warning also says which permission would let the bot handle it itself.
    - It warns or removes, depending on its permissions.
    - If it's a regular member with privacy mode on, it can't see messages, so it says link checks are off. You can still type `/admin`.
    - If it isn't an admin, the hello has a **⚙️ Let me remove things** button.
-2. **Scam sweep.** It runs once per group, when the bot first becomes an admin: right away if it's added as one, otherwise when it's promoted. Telegram reports the old and new status on every change, so nothing has to be remembered. Getting more rights later doesn't rerun it, and there's no command for it.
+2. **Scam sweep.** It runs once per group, when the bot first becomes an admin: right away if it's added as one, otherwise when it's promoted. Telegram reports the old and new status on every change, so nothing has to be remembered. Getting more rights later doesn't rerun it, and there's no command for it in the group. An admin can repeat it by DMing the bot `/start sweep_<chat id>`.
    - The report has a **🚫 Remove** button for each match. Nobody is removed unless an admin taps one, and the chat is told when they do.
    - The buttons only work once the bot has "Ban users"; the report says so if it doesn't.
    - The report goes to the admin with the setup checklist, or else the admin who promoted the bot. If neither can get a DM (bots can only message people who have started a chat with them), the bot posts a **🔎 Get scam sweep results** button in the group. The admin who taps it gets the results.
@@ -64,6 +65,8 @@ No chat data and no per-chat settings: nothing about a group's members, messages
 | Owner's Telegram ID, Google Safe Browsing key, URLhaus key | `kv` | Until changed |
 | A copy of each downloaded spam list (public data) | `cache` | 4 hours |
 | The ID of the setup checklist DM, so it can be edited in place | `cache` | 1 day |
+| A running sweep's step number, under a random ID (no chat) | `cache` | 1 hour |
+| How many link messages someone has DMed in the last minute | `cache` | 1 minute |
 | The bot's own name and username | `cache` | 1 day |
 | Links found to be bad, by a hash of the URL only (no chat, no poster) | `cache` | Up to 7 days; a "new website" result only until the site turns 30 days old |
 
@@ -155,7 +158,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 79 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 104 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 
@@ -163,7 +166,7 @@ This runs 79 scenarios against a stand-in for the platform (`test/mock-sdk`), wi
 tgcloud/
   handlers/   message, edited_message, chat_member (joins), chat_join_request,
               my_chat_member (bot added / rights changed), callback_query (buttons)
-  lib/        config, lists (spam lists), links (link checks), group (joins, @admin, links),
+  lib/        config, lists (spam lists), links (link checks), dmlinks (links by DM), group (joins, @admin, links),
               setup (hello + checklist), sweep (one-time scam sweep), commands (DM), util
   tasks/      sweep (one batch of the scam sweep)
   schema.js   empty on purpose: no database

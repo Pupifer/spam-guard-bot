@@ -6,9 +6,10 @@
 //
 // Nothing about the chat is stored. The checklist DM's message id is kept in the cache for a
 // day so it can be edited in place; if the cache forgets it, a fresh checklist is sent.
-import { api, cache, tasks } from 'sdk';
+import { api, cache } from 'sdk';
 import { NEEDED_RIGHTS, LEARN_MORE_URL, LISTS, NEW_DOMAIN_DAYS } from './config.js';
 import { esc, send, me } from './util.js';
+import { queueSweep } from './sweep.js';
 
 export function rightsOf(member) {
   const creator = member.status === 'creator';
@@ -112,14 +113,18 @@ export async function rightsChanged(chat, rights, byUser) {
 // If it can't DM any of them, post a button in the group that an admin can tap to get it.
 export async function startSweep(chat, adminIds) {
   for (const id of [...new Set(adminIds.filter(Boolean))]) {
+    let sent;
     try {
-      await send(id, `🔎 Running a one-time scam sweep of <b>${esc(chat.title)}</b>: checking whether anyone ` +
-        `already in the chat is on a spam list. The results will come here in a few minutes.`);
+      sent = await send(id, `🔎 Running a one-time scam sweep of <b>${esc(chat.title)}</b>: checking whether anyone ` +
+        `already in the chat is on a spam list. I'll message you here when it's done, even if nobody is.`);
     } catch { continue; }
-    await tasks.enqueue('sweep', {
-      chatId: chat.id, title: chat.title || String(chat.id), reportTo: id,
-      started: Math.floor(Date.now() / 1000), cursor: 0, checked: 0, failed: 0, errors: [], matches: [],
-    });
+    try {
+      await queueSweep(chat, id, sent?.message_id);
+    } catch (e) {
+      console.warn('sweep not queued', e.description || e.message);
+      await send(id, `⚠️ I couldn't start the scam sweep of <b>${esc(chat.title)}</b> (${esc(String(e.type || e.description || e.message).slice(0, 120))}). ` +
+        `To try again, send me <code>/start sweep_${chat.id}</code>.`);
+    }
     return true;
   }
   const bot = await me();

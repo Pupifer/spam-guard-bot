@@ -5,10 +5,10 @@ import { api, fetch, cache } from 'sdk';
 import { LISTS } from './config.js';
 import { esc, mention, send } from './util.js';
 
-const BUCKETS = 128;
+const BUCKETS = 16;
 const LIST_TTL = 4 * 3600;
 
-const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, '') + BUCKETS; // piece count is part of the key
 
 function parseList(format, text) {
   const ids = new Set();
@@ -53,12 +53,20 @@ async function refreshCache(src) {
   for (const id of ids) buckets[id % BUCKETS].push(id);
   const s = slug(src.name);
   let cacheable = true;
-  for (let b = 0; b < BUCKETS; b++) {
-    try { await cache.set(`list:${s}:${b}`, buckets[b], { ttl: LIST_TTL }); }
-    catch (e) { cacheable = false; break; } // a piece over 64 KB: fall back to downloading each time
-  }
+  try { await Promise.all(buckets.map((ids, b) => cache.set(`list:${s}:${b}`, ids, { ttl: LIST_TTL }))); }
+  catch (e) { cacheable = false; } // a piece over 64 KB: fall back to downloading each time
   if (cacheable) await cache.set(`list:${s}:meta`, { count: ids.size }, { ttl: LIST_TTL - 60 });
   return ids;
+}
+
+// The whole list, from the cached copy when it's complete, otherwise downloaded.
+export async function loadList(src) {
+  const s = slug(src.name);
+  if (await cache.get(`list:${s}:meta`)) {
+    const pieces = await cache.getMany(Array.from({ length: BUCKETS }, (_, b) => `list:${s}:${b}`));
+    if (pieces.every(Boolean)) return new Set(pieces.flat());
+  }
+  return refreshCache(src);
 }
 
 async function onDownloadedList(src, userId) {

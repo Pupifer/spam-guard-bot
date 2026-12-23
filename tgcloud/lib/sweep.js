@@ -1,56 +1,132 @@
-// One-time scam sweep, run when setup finishes. It asks Telegram about every ID on the
-// downloaded lists in this chat, so it finds listed people already in the group.
-// Progress travels in the task's input; nothing is stored. Report-only: the admin gets a
-// Remove button for each match.
-import { api, tasks } from 'sdk';
+// One-time scam sweep. It asks Telegram about every ID on the downloaded lists in this chat,
+// so it finds listed people already in the group. Report-only: the admin gets a Remove button
+// for each match, and always gets a final DM, including when nobody is listed.
+//
+// The platform runs a task at most once and never retries it, so one failed or cut-off run
+// would silently end the sweep. Two things prevent that:
+//   - an error is caught and the same batch is queued again;
+//   - each run first queues a delayed "rescue" copy of itself. If the run finished, the rescue
+//     sees that and does nothing; if it was cut off, the rescue redoes it with a smaller batch.
+// Progress travels in the task's input. The cache only holds a step number under a random ID.
+import { api, cache, tasks } from 'sdk';
 import { LISTS } from './config.js';
-import { downloadList } from './lists.js';
+import { loadList } from './lists.js';
 import { esc, displayName, send, isInChat, me } from './util.js';
 
-const PER_RUN = 100;
+const PER_RUN = 40;        // lookups per task run
+const AT_ONCE = 8;         // lookups in flight together
+const RUN_MS = 8000;       // stop starting new lookups after this long
+const RESCUE_AFTER = 90;   // seconds
+const MAX_TRIES = 4;       // failures in a row before giving up (and saying so)
+
+export async function queueSweep(chat, reportTo, progressMsg) {
+  await tasks.enqueue('sweep', {
+    chatId: chat.id, title: chat.title || String(chat.id), reportTo, progressMsg,
+    run: Math.random().toString(36).slice(2, 12), step: 0, tries: 0, size: PER_RUN,
+    started: Math.floor(Date.now() / 1000), cursor: 0, checked: 0, failed: 0, errors: [], matches: [],
+  });
+}
+
+const stepKey = (st) => `sweeprun:${st.run}`;
 
 export async function sweepStep(st, taskName) {
-  const lists = LISTS.filter((l) => l.kind === 'list');
+  if (st.rescue) {
+    const reached = await cache.get(stepKey(st));
+    if (reached == null || reached > st.step) return; // that run finished fine
+    st.rescue = false;
+    st.tries++;
+    st.size = Math.max(5, Math.floor(st.size / 2));
+    console.warn('sweep run was cut off; redoing it with', st.size, 'lookups');
+  }
+  if (st.tries >= MAX_TRIES) return giveUp(st);
+
+  await cache.set(stepKey(st), st.step, { ttl: 3600 });
+  try { await tasks.enqueue(taskName, { ...st, rescue: true }, { delay: RESCUE_AFTER }); }
+  catch (e) { console.warn('rescue not queued', e.description || e.message); }
+
+  const before = JSON.parse(JSON.stringify(st));
+  let delay;
+  try {
+    delay = await runBatch(st);
+  } catch (e) {
+    console.warn('sweep batch failed', e.description || e.message);
+    Object.assign(st, before, { tries: before.tries + 1 });
+    delay = Number(e.parameters?.retry_after) || 5;
+  }
+  st.step++;
+  if (delay != null) await tasks.enqueue(taskName, st, { delay });
+  await cache.set(stepKey(st), st.step, { ttl: 3600 });
+}
+
+async function giveUp(st) {
+  await send(st.reportTo, `⚠️ The scam sweep of <b>${esc(st.title)}</b> stopped early after ${st.checked} of ${st.total ?? '?'} listed IDs, ` +
+    `so it isn't a full check. ${st.matches.length ? 'Here\'s what it found so far:' : 'Nobody listed had turned up so far.'} ` +
+    `To try again, send me <code>/start sweep_${st.chatId}</code>. New members are still checked as they join.`);
+  if (st.matches.length) await report(st);
+}
+
+// Check one batch. Returns the delay before the next run, or null when the sweep is done.
+async function runBatch(st) {
   const byId = new Map(); // id -> list name
-  for (const src of lists) {
-    const ids = await downloadList(src);
+  for (const src of LISTS.filter((l) => l.kind === 'list')) {
+    const ids = await loadList(src);
     if (ids) for (const id of ids) if (!byId.has(id)) byId.set(id, src.name);
   }
-  if (!byId.size) {
-    await send(st.reportTo, `⚠️ I couldn't download the spam lists, so the scam sweep of <b>${esc(st.title)}</b> didn't run. ` +
-      'New members are still checked as they join.');
-    return;
-  }
+  if (!byId.size) throw new Error("couldn't download the spam lists");
+
   const all = [...byId.keys()].sort((a, b) => a - b);
   st.total = all.length;
-  const batch = all.filter((id) => id > st.cursor).slice(0, PER_RUN);
+  const todo = all.filter((id) => id > st.cursor);
+  const batch = todo.slice(0, st.size);
+  const t0 = Date.now();
 
-  let retryAfter = 0;
-  for (const id of batch) {
-    try {
-      const m = await api.getChatMember({ chat_id: st.chatId, user_id: id });
-      if (isInChat(m)) {
-        const u = m.user || { id };
-        st.matches.push({ id, name: displayName(u).slice(0, 40), username: u.username || '', status: m.status, list: byId.get(id) });
-      }
-    } catch (e) {
-      if (e.code === 429) { retryAfter = Number(e.parameters?.retry_after) || 5; break; }
-      const d = String(e.description || e.message || '');
-      // "not found" / invalid user means the account isn't in the chat (or no longer exists).
-      if (!/not found|PARTICIPANT_ID_INVALID|USER_ID_INVALID|invalid user/i.test(d)) {
+  for (let i = 0; i < batch.length; i += AT_ONCE) {
+    if (i && Date.now() - t0 > RUN_MS) break;
+    const group = batch.slice(i, i + AT_ONCE);
+    const results = await Promise.all(group.map((id) => lookUp(st.chatId, id)));
+    for (let k = 0; k < group.length; k++) {
+      const id = group[k], r = results[k];
+      if (r.retryAfter) return r.retryAfter; // carry on from this ID after the wait
+      if (r.member) {
+        const u = r.member.user || { id };
+        st.matches.push({ id, name: displayName(u).slice(0, 40), username: u.username || '', status: r.member.status, list: byId.get(id) });
+      } else if (r.error) {
         st.failed++;
-        if (st.errors.length < 3 && !st.errors.includes(d.slice(0, 120))) st.errors.push(d.slice(0, 120));
+        if (st.errors.length < 3 && !st.errors.includes(r.error)) st.errors.push(r.error);
       }
+      st.cursor = id;
+      st.checked++;
+      st.tries = 0;
     }
-    st.cursor = id;
-    st.checked++;
   }
 
-  if (retryAfter || batch.length === PER_RUN) {
-    await tasks.enqueue(taskName, st, { delay: retryAfter || 1 });
-    return;
+  if (all[all.length - 1] > st.cursor) {
+    if (st.progressMsg && st.step % 5 === 4) await showProgress(st);
+    return 1;
   }
   await report(st);
+  return null;
+}
+
+async function lookUp(chatId, id) {
+  try {
+    const m = await api.getChatMember({ chat_id: chatId, user_id: id });
+    return isInChat(m) ? { member: m } : {};
+  } catch (e) {
+    if (e.code === 429) return { retryAfter: Number(e.parameters?.retry_after) || 5 };
+    const d = String(e.description || e.message || '');
+    // "not found" / invalid user means the account isn't in the chat (or no longer exists).
+    return /not found|PARTICIPANT_ID_INVALID|USER_ID_INVALID|invalid user/i.test(d) ? {} : { error: d.slice(0, 120) || 'unknown error' };
+  }
+}
+
+async function showProgress(st) {
+  try {
+    await api.editMessageText({
+      chat_id: st.reportTo, message_id: st.progressMsg, parse_mode: 'HTML',
+      text: `🔎 Scam sweep of <b>${esc(st.title)}</b>: ${st.checked} of ${st.total} listed IDs checked. I'll message you when it's done.`,
+    });
+  } catch {} // only a progress note
 }
 
 async function report(st) {
@@ -100,6 +176,7 @@ async function report(st) {
         last && keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {});
     } catch (e) {
       console.warn('report DM failed', e.description || e.message);
+      if (!i) throw e; // nothing sent yet, so the whole report can safely be tried again
     }
   }
 }

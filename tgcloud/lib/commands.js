@@ -6,17 +6,19 @@ import { esc, parseCommand, isOwner, ownerId, reply, me } from './util.js';
 import { OWNER_ID } from './config.js';
 import { rightsOf, sendChecklist, startSweep } from './setup.js';
 import { checkUser } from './lists.js';
+import { dmUrls, checkDmLinks } from './dmlinks.js';
 
 const OWNER_HELP =
   '<b>Owner commands</b>\n' +
   '/setkey gsb &lt;key&gt; — Google Safe Browsing API key\n' +
   '/setkey urlhaus &lt;key&gt; — URLhaus Auth-Key\n' +
   '/status — whether the keys are set\n' +
-  '/check &lt;user id&gt; — check someone against the spam lists';
+  '/check &lt;user id&gt; — check someone against the spam lists\n\n' +
+  'Send or forward me any link and I\'ll check it.';
 
 async function publicHelp() {
   const bot = await me();
-  return `Hi! I keep group chats free of spammers and scam links. Add me to a group (t.me/${esc(bot.username)}?startgroup=true) ` +
+  return `Hi! Send or forward me a link and I'll tell you whether it looks safe, and why.\n\nI also keep group chats free of spammers and scam links. Add me to a group (t.me/${esc(bot.username)}?startgroup=true) ` +
     `and I'll walk an admin through setup. <a href="${esc(LEARN_MORE_URL)}">Learn more</a>`;
 }
 
@@ -51,6 +53,10 @@ export async function privateMessage(message) {
 
   const deep = c?.cmd === 'start' && /^(setup|sweep)_(-?\d+)$/.exec(c.args[0] || '');
   if (deep) return startSetup(message, deep[2], deep[1]);
+
+  // A link, or a forwarded message with one: anyone can have it checked.
+  const urls = dmUrls(message);
+  if (urls.length && (!c || message.forward_origin)) return checkDmLinks(message, urls);
 
   const owner = await isOwner(from.id);
   if (c?.cmd === 'claim') {
