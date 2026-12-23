@@ -1,0 +1,170 @@
+// Link checks, done live for each message (nothing is cached or stored).
+import { fetch, kv } from 'sdk';
+import { SHORTENERS, OLD_DOMAINS, NEW_DOMAIN_DAYS } from './config.js';
+
+const TWO_PART_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'me.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'org.au', 'co.nz', 'co.jp',
+  'com.br', 'com.mx', 'co.za', 'com.ar', 'com.tr', 'com.cn', 'com.hk', 'co.in', 'co.kr', 'com.sg',
+]);
+
+// Hostname from a URL-ish string, without relying on URL().
+export function hostOf(raw) {
+  let s = String(raw).trim();
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = 'http://' + s;
+  const m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]+\]|[^:/?#]+)/i.exec(s);
+  return m ? m[1].toLowerCase().replace(/\.$/, '') : null;
+}
+
+export function registrable(host) {
+  if (!host || /^[\d.]+$/.test(host) || host.startsWith('[')) return null; // IP address
+  const parts = host.split('.');
+  if (parts.length < 2) return null;
+  const last2 = parts.slice(-2).join('.');
+  if (TWO_PART_SUFFIXES.has(last2) && parts.length >= 3) return parts.slice(-3).join('.');
+  return last2;
+}
+
+const withScheme = (u) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(u) ? u : 'http://' + u);
+
+// Every link in a message or caption, from Telegram's own entity parsing (this also
+// catches links hidden behind text).
+export function extractUrls(msg) {
+  const out = [];
+  const scan = (text, entities) => {
+    if (!text || !entities) return;
+    for (const e of entities) {
+      if (e.type === 'url') out.push(text.substr(e.offset, e.length));
+      else if (e.type === 'text_link' && e.url) out.push(e.url);
+    }
+  };
+  scan(msg.text, msg.entities);
+  scan(msg.caption, msg.caption_entities);
+  return [...new Set(out.map(withScheme))].slice(0, 10);
+}
+
+// Where a short link really goes. A HEAD request is made from Telegram's servers and
+// redirects are followed there; the page itself is never downloaded or opened.
+// Returns the final URL, or null if it couldn't be worked out.
+export async function unshorten(url) {
+  try {
+    let res = await fetch(url, { method: 'HEAD', headers: { 'User-Agent': 'Mozilla/5.0 (link check)' } });
+    if (res.url && res.url !== url) return res.url;
+    if (res.status === 405 || res.status === 400 || res.status === 403) {
+      // Some shorteners refuse HEAD. GET, but never read the body.
+      res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (link check)' } });
+      if (res.url && res.url !== url) return res.url;
+    }
+  } catch (e) {
+    console.warn('unshorten failed', e.message);
+  }
+  return null;
+}
+
+async function safeBrowsing(urls, key) {
+  try {
+    const res = await fetch(`https://safebrowsing.googleapis.com/v4/threatMatches:find?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      body: fetch.body.json({
+        client: { clientId: 'spam-guard-bot', clientVersion: '2.0' },
+        threatInfo: {
+          threatTypes: ['MALWARE', 'SOCIAL_ENGINEERING', 'UNWANTED_SOFTWARE', 'POTENTIALLY_HARMFUL_APPLICATION'],
+          platformTypes: ['ANY_PLATFORM'],
+          threatEntryTypes: ['URL'],
+          threatEntries: urls.map((url) => ({ url })),
+        },
+      }),
+    });
+    if (!res.ok) { console.warn('safe browsing HTTP', res.status); return new Map(); }
+    const hits = new Map();
+    for (const m of (await res.json()).matches || []) hits.set(m.threat?.url, m.threatType);
+    return hits;
+  } catch (e) {
+    console.warn('safe browsing failed', e.message);
+    return new Map();
+  }
+}
+
+async function urlhaus(path, field, value, key) {
+  try {
+    const res = await fetch(`https://urlhaus-api.abuse.ch/v1/${path}/`, {
+      method: 'POST', headers: { 'Auth-Key': key }, body: fetch.body.form({ [field]: value }),
+    });
+    return res.ok ? await res.json() : null;
+  } catch (e) {
+    console.warn('urlhaus failed', e.message);
+    return null;
+  }
+}
+
+// Days since the domain was registered, via RDAP. null when unknown.
+async function domainAgeDays(domain) {
+  try {
+    const res = await fetch(`https://rdap.org/domain/${domain}`, { headers: { Accept: 'application/rdap+json' } });
+    if (!res.ok) return null;
+    const reg = ((await res.json()).events || []).find((e) => e.eventAction === 'registration');
+    const t = reg ? Date.parse(reg.eventDate) : NaN;
+    return Number.isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000);
+  } catch (e) {
+    console.warn('rdap failed', domain, e.message);
+    return null;
+  }
+}
+
+// Check the links in a message. Returns [{ url, domain, reason }] for the bad ones.
+// If a service can't be reached, the link gets through (fail-open).
+export async function checkLinks(urls) {
+  if (!urls.length) return [];
+  const [gsbKey, uhKey] = await kv.getMany(['key:gsb', 'key:urlhaus']);
+
+  // Each link plus, for short links, where it really goes.
+  const items = [];
+  for (const url of urls) {
+    const host = hostOf(url);
+    const item = { url, host, chain: [url], via: null };
+    if (host && SHORTENERS.has(registrable(host) || host)) {
+      const dest = await unshorten(url);
+      if (dest) { item.chain.push(dest); item.via = host; }
+    }
+    items.push(item);
+  }
+
+  const gsb = gsbKey ? await safeBrowsing([...new Set(items.flatMap((i) => i.chain))], gsbKey) : new Map();
+
+  const bad = [];
+  for (const it of items) {
+    let reason = null;
+    let flaggedUrl = it.chain[it.chain.length - 1];
+    for (const u of it.chain) {
+      if (gsb.has(u)) { reason = `flagged by Google Safe Browsing (${String(gsb.get(u)).toLowerCase().replace(/_/g, ' ')})`; flaggedUrl = u; break; }
+    }
+    if (!reason && uhKey) {
+      for (const u of it.chain) {
+        const r = await urlhaus('url', 'url', u, uhKey);
+        if (r && r.query_status === 'ok') { reason = 'a known malware link (URLhaus)'; flaggedUrl = u; break; }
+        const h = hostOf(u);
+        const d = registrable(h);
+        if (h && !(d && OLD_DOMAINS.has(d)) && !SHORTENERS.has(d || h)) {
+          const hr = await urlhaus('host', 'host', h, uhKey);
+          if (hr && hr.query_status === 'ok' && (hr.urls || []).some((x) => x.url_status === 'online')) {
+            reason = 'a site that is serving malware (URLhaus)'; flaggedUrl = u; break;
+          }
+        }
+      }
+    }
+    if (!reason && NEW_DOMAIN_DAYS > 0) {
+      for (const u of it.chain) {
+        const d = registrable(hostOf(u));
+        if (!d || OLD_DOMAINS.has(d) || SHORTENERS.has(d)) continue;
+        const days = await domainAgeDays(d);
+        if (days != null && days < NEW_DOMAIN_DAYS) {
+          reason = `a website created ${days} day${days === 1 ? '' : 's'} ago`; flaggedUrl = u; break;
+        }
+      }
+    }
+    if (reason) {
+      const domain = registrable(hostOf(flaggedUrl)) || hostOf(flaggedUrl);
+      bad.push({ url: it.url, domain, via: flaggedUrl !== it.url ? it.via : null, reason });
+    }
+  }
+  return bad;
+}

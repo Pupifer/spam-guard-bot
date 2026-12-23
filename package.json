@@ -1,0 +1,14 @@
+{
+  "name": "spam-guard-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "tgcloud push",
+    "status": "tgcloud status",
+    "logs": "tgcloud run",
+    "test": "node test/run.mjs"
+  },
+  "devDependencies": {
+    "@tgcloud/cli": "^0.3.0"
+  }
+}
