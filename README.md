@@ -35,6 +35,7 @@ Each warning also says which permission would let the bot handle it itself.
 - **`@admin`.** Typing `@admin` (or `/admin`) mentions every admin, so they all get a notification.
 - **`/chatid`.** Replies with the group's ID. If the bot is an admin there, it adds a button an admin can tap to run a scam sweep.
 - **`/chats` (in a DM).** Opens Telegram's own picker with the groups the bot is in. An admin picks one to run a scam sweep there. Telegram builds the list, so the bot doesn't store or see it. `/scamsweep` in a DM does the same.
+- **Catch-up sweep (until Dec 31, 2026).** Sweeps before Dec 23, 2026 could stop early, so each group where the bot is an admin is swept once more when someone next posts. Results go to one of that group's admins. Set by `RESWEEP_UNTIL` in `config.js`.
 - **One-time scam sweep** when it first becomes an admin in a group. It looks up everyone on the downloaded lists (Countersign) in the group to catch listed people who were already members. It needs admin because Telegram only reliably lets admin bots look up other members. The results go by DM to an admin, including when nobody is listed. Failed or cut-off batches are redone; if it can't finish, the DM says so.
 
 ## Setup flow
@@ -69,6 +70,7 @@ No chat data and no per-chat settings: nothing about a group's members, messages
 | The ID of the setup checklist DM, so it can be edited in place | `cache` | 1 day |
 | A running sweep's step number, under a random ID (no chat) | `cache` | 1 hour |
 | How many link messages someone has DMed in the last minute | `cache` | 1 minute |
+| **Until Dec 31, 2026 only:** IDs of groups already picked up by the catch-up sweep, so each is swept once | `kv` | Until Dec 31, 2026 |
 | The bot's own name and username | `cache` | 1 day |
 | Links found to be bad, by a hash of the URL only (no chat, no poster) | `cache` | Up to 7 days; a "new website" result only until the site turns 30 days old |
 
@@ -161,7 +163,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 115 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 124 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 

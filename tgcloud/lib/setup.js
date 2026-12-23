@@ -111,11 +111,11 @@ export async function rightsChanged(chat, rights, byUser) {
 
 // Run the one-time scam sweep (when the bot first becomes an admin), reporting to the first of `adminIds` the bot can DM.
 // If it can't DM any of them, post a button in the group that an admin can tap to get it.
-export async function startSweep(chat, adminIds) {
+export async function startSweep(chat, adminIds, note = '') {
   for (const id of [...new Set(adminIds.filter(Boolean))]) {
     let sent;
     try {
-      sent = await send(id, `🔎 Running a one-time scam sweep of <b>${esc(chat.title)}</b>: checking whether anyone ` +
+      sent = await send(id, `${note}🔎 Running a one-time scam sweep of <b>${esc(chat.title)}</b>: checking whether anyone ` +
         `already in the chat is on a spam list. I'll message you here when it's done, even if nobody is.`);
     } catch { continue; }
     try {

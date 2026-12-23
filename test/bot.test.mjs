@@ -63,6 +63,8 @@ const msg = (from, chat, text, extra = {}) => ({ message_id: mid++, from, chat, 
 const urlMsg = (from, text, url, extra = {}) => msg(from, GROUP, text, { entities: [{ type: 'url', offset: text.indexOf(url), length: url.length }], ...extra });
 const botUpdate = (from, oldS, newS) => ({ chat: GROUP, from, date: 0, old_chat_member: { ...oldS, user: BOT }, new_chat_member: { ...newS, user: BOT } });
 
+for (const id of [-100123, -100999, -100555, -100666]) await kv.set('resweep:' + id, 1);
+
 console.log('Owner');
 reset(); await message(msg(user(111), DM(111), '/claim'));
 check('claim', (await kv.get('owner')) === 111);
@@ -331,6 +333,42 @@ console.log('Sweep always ends with a DM');
   reset(); await message(msg(user(111), DM(111), '/start sweep_-100123'));
   tasks.enqueue = real;
   check('sweep cannot be queued: says so', lastText(111).includes("couldn't start") && lastText(111).includes('TASK_NOT_FOUND'), lastText(111));
+}
+
+console.log('Catch-up sweep');
+{
+  const saved = botRights, realNow = Date.now, realAdmins = M.apiImpl.getChatAdministrators;
+  const inWindow = Date.parse('2026-12-24T00:00:00Z'), over = Date.parse('2027-01-02T00:00:00Z');
+  const g = (n) => ({ id: -100700 - n, type: 'supergroup', title: 'Group ' + n });
+  const q = () => M.enqueued.filter((e) => e.name === 'sweep');
+  const as = (...l) => { M.apiImpl.getChatAdministrators = () => l.map(([id, status]) => ({ status, user: { id, first_name: 'A' + id } })); };
+  botRights = { status: 'administrator', can_restrict_members: true, can_delete_messages: true };
+  dmOpen.add(222); dmOpen.add(333);
+  Date.now = () => inWindow;
+  as([222, 'administrator'], [333, 'creator']);
+  reset(); await message(msg(user(44444444), g(1), 'hi'));
+  check('first message: one sweep, to the group owner', q().length === 1 && q()[0].input.reportTo === 333 && q()[0].input.chatId === g(1).id);
+  check('...and says why', sends(333)[0]?.params.text.includes('may not have finished'));
+  check('...bot owner told, group not named', sends(111).length === 1 && !sends(111)[0].params.text.includes('Group 1') && !sends(111)[0].params.text.includes('-1007'));
+  reset(); await message(msg(user(44444444), g(1), 'hi again'));
+  check('second message: nothing', q().length === 0 && sends().length === 0);
+  as([111, 'creator']);
+  reset(); await message(msg(user(44444444), g(2), 'hi'));
+  check('bot owner is an admin there: just the normal DM', q()[0]?.input.reportTo === 111 && sends(111).length === 1);
+  as([888, 'creator']);
+  reset(); await message(msg(user(44444444), g(3), 'hi'));
+  check('no admin can be DMed: button in the group', q().length === 0 && JSON.stringify(sends(g(3).id)).includes('start=sweep_'));
+  botRights = { status: 'member' };
+  reset(); await message(msg(user(44444444), g(4), 'hi'));
+  check('bot not an admin: nothing posted', q().length === 0 && sends().length === 0);
+  botRights = { status: 'administrator', can_restrict_members: true, can_delete_messages: true };
+  M.apiImpl.getChatAdministrators = () => { throw new Error('boom'); };
+  reset(); await message({ ...urlMsg(user(44444444), 'x https://evil.example/cu', 'https://evil.example/cu'), chat: g(5) });
+  check('catch-up failing does not stop link checks', calls('deleteMessage').length === 1);
+  as([333, 'creator']); Date.now = () => over;
+  reset(); await message(msg(user(44444444), g(6), 'hi'));
+  check('after the end date: nothing', q().length === 0 && sends().length === 0);
+  Date.now = realNow; M.apiImpl.getChatAdministrators = realAdmins; botRights = saved;
 }
 
 console.log('/chats picker in a DM');

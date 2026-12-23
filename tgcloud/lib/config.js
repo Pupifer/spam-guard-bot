@@ -42,6 +42,11 @@ export const SHORTENERS = new Set([
   'clck.ru', 'u.to', 'x.gd', 'y2u.be', 'shorturl.asia', 'urlz.fr', 'gg.gg', 'linktw.in', 'dg4.me',
 ]);
 
+// Temporary catch-up: until this moment, every group where the bot is an admin gets one repeat
+// scam sweep the next time someone posts there, because sweeps before Dec 23, 2026 could stop
+// without finishing. Does nothing after this date; set to null to turn it off sooner.
+export const RESWEEP_UNTIL = '2026-12-31T08:00:00Z';
+
 // Flag links on domains registered fewer than this many days ago (0 turns it off).
 export const NEW_DOMAIN_DAYS = 30;
 

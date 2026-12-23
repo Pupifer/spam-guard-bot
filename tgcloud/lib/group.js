@@ -3,6 +3,7 @@ import { api } from 'sdk';
 import { esc, mention, defang, reply, send, isAdminOf, botIsAdmin, me } from './util.js';
 import { checkUser, kick, announceRemoval, announceCantRemove } from './lists.js';
 import { extractUrls, checkLinks } from './links.js';
+import { catchUpSweep } from './resweep.js';
 
 // Someone joined. `by` is whoever added them (themselves, for a normal join).
 export async function handleJoin(chat, user, by) {
@@ -111,6 +112,7 @@ export async function handleGroupMessage(message, { edited = false } = {}) {
   }
   const text = message.text || message.caption || '';
   if (!edited) {
+    await catchUpSweep(message.chat);
     const m = /^\/chatid(?:@(\w+))?(?:\s|$)/i.exec(text);
     if (m && (!m[1] || m[1].toLowerCase() === (await me()).username.toLowerCase())) return chatId(message);
     if (/^\/admins?(@\w+)?(\s|$)/i.test(text) || ADMIN_TAG.test(text)) await callAdmins(message);
