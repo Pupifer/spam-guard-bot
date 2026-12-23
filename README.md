@@ -1,13 +1,13 @@
 # Spam Guard bot
 
-A small Telegram group bot that keeps spammers and scam links out of a chat. It runs on [Telegram Serverless](https://core.telegram.org/bots/serverless), so there's no server to look after. It doesn't store anything about the chats it's in or their members: it only acts on what it sees as it happens.
+A small Telegram group bot that keeps spammers and scam links out of a chat. It runs on [Telegram Serverless](https://core.telegram.org/bots/serverless), so there's no server to look after. It keeps no chat data and no per-chat settings: it only acts on what it sees as it happens.
 
 ## What it does
 
 - **Checks everyone who joins** against the spam lists ([Countersign](https://countersign.chat) and [CAS](https://cas.chat)).
   - Listed accounts are removed, and the bot says so in the chat, with a link for appealing a mistake.
   - Listed people who ask to join through an approval link are declined.
-  - Someone an admin adds by hand is trusted and not checked.
+  - Someone an admin adds by hand is still checked, but not removed. If they're listed, the bot tells the chat and DMs that admin, with a button to remove them.
 - **Removes bad links.** A link is removed if it's flagged by [Google Safe Browsing](https://developers.google.com/safe-browsing) or [URLhaus](https://urlhaus.abuse.ch), or if the site was created in the last 30 days.
   - Short links (bit.ly, tinyurl and others) are followed first, to see where they really go.
   - The chat is told what was removed and from whom. The domain is written so it can't be clicked, e.g. `evil[.]example`.
@@ -34,25 +34,26 @@ A small Telegram group bot that keeps spammers and scam links out of a chat. It 
 4. **Scam sweep.** When every box is ticked, the bot looks up every ID on the downloaded lists (Countersign) in that group. This catches listed people who were already members.
    - The report goes to the admin by DM, with a **🚫 Remove** button for each match.
    - Nobody is removed unless the admin taps a button. When they do, the chat is told.
-   - The sweep runs once per group. There's no command for it.
+   - The sweep runs once per group, at the moment the last missing permission is granted (or when the bot is added with all of them). Telegram reports the old and new permissions on every change, so no record of the sweep is needed. Later permission changes, **Check again** and **Finish setup** don't start it again, and there's no command for it.
+   - If the bot can't DM anyone at that moment, it posts a **🔎 Get scam sweep results** button in the group. The admin who taps it gets the results.
 
 ## What's stored
 
-Nothing about chats, members or messages. A few small things live in the platform's key-value stores because there's nowhere else for them:
+No chat data and no per-chat settings: nothing about a group's members, messages or configuration. The only things kept are about the bot itself, its owner, public lists, or its own DMs:
 
 | What | Where | How long |
 |---|---|---|
 | Owner's Telegram ID, Google Safe Browsing key, URLhaus key | `kv` | Until changed |
 | A copy of each downloaded spam list (public data) | `cache` | 4 hours |
-| The checklist DM's message ID, so it can be edited in place | `cache` | 1 day |
-| "Already swept this group", so the sweep doesn't run twice | `cache` | 30 days |
-| `@admin` cooldown (once per minute per chat) | `cache` | 1 minute |
+| The ID of the setup checklist DM, so it can be edited in place | `cache` | 1 day |
+| The bot's own name and username | `cache` | 1 day |
 
-Cache entries can disappear at any time, and the bot still works when they do.
+Cache entries can disappear at any time, and the bot still works when they do. A missing checklist ID just means a fresh checklist is sent.
 
 ## Limits
 
 - **CAS can't be swept.** It can only be asked about one person at a time, so the sweep covers Countersign; CAS is checked when people join.
+- **`@admin` has no cooldown.** A cooldown would mean storing something per chat. So someone can trigger `@admin` repeatedly.
 - **Removed people aren't banned for good.** They're kicked, so they can rejoin; if they're still listed, they're removed again.
 - **Outages let things through (fail-open).** If a list, Google, URLhaus or the domain-age lookup can't be reached, the person or link is let through instead of being removed by mistake.
 - **Domain dates aren't always available.** Some country domains don't publish a registration date. Those links skip the age check, but Google and URLhaus still check them.
@@ -96,7 +97,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 53 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover setup, joins, short links, the sweep and its buttons, `@admin`, and the fail-open behavior.
+This runs 64 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 

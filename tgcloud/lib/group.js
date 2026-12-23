@@ -1,5 +1,5 @@
 // What happens in groups: join checks, @admin, and link checks. All live; nothing stored.
-import { api, cache } from 'sdk';
+import { api } from 'sdk';
 import { esc, mention, defang, reply, send, isAdminOf } from './util.js';
 import { checkUser, kick, announceRemoval, announceCantRemove } from './lists.js';
 import { extractUrls, checkLinks } from './links.js';
@@ -7,10 +7,23 @@ import { extractUrls, checkLinks } from './links.js';
 // Someone joined. `by` is whoever added them (themselves, for a normal join).
 export async function handleJoin(chat, user, by) {
   if (!user || user.is_bot) return;
-  // An admin adding someone by hand is trusted.
-  if (by && by.id !== user.id && (await isAdminOf(chat.id, by.id))) return;
   const src = await checkUser(user.id);
   if (!src) return;
+
+  // Added by an admin: don't remove them, but tell the chat and the admin.
+  if (by && by.id !== user.id && (await isAdminOf(chat.id, by.id))) {
+    await send(chat.id,
+      `⚠️ Heads up: ${mention(user)} is on the <b>${esc(src.name)}</b> spam list. ` +
+      `${mention(by)} added them, so I've left them in. Admins can remove them if that wasn't intended.`);
+    try {
+      await send(by.id,
+        `⚠️ You added ${mention(user)} to <b>${esc(chat.title)}</b>, and they're on the <b>${esc(src.name)}</b> spam list. ` +
+        `Because an admin added them, I didn't remove them. If that's a mistake, tap below.`,
+        { reply_markup: { inline_keyboard: [[{ text: `🚫 Remove ${String(user.first_name || 'them').slice(0, 28)}`, callback_data: `rm:${chat.id}:${user.id}` }]] } });
+    } catch {} // they haven't started the bot; the chat message covers it
+    return;
+  }
+
   if (await kick(chat.id, user.id)) await announceRemoval(chat.id, user, src);
   else await announceCantRemove(chat.id, user, src);
 }
@@ -33,8 +46,6 @@ export async function handleJoinRequest(req) {
 const ADMIN_TAG = /(^|[^\w@])@admins?\b/i;
 
 export async function callAdmins(message) {
-  // One call per chat per minute, so it can't be used to spam the admins.
-  if (!(await cache.add(`adm:${message.chat.id}`, 1, { ttl: 60 }))) return;
   let admins = [];
   try {
     admins = (await api.getChatAdministrators({ chat_id: message.chat.id }))

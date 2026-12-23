@@ -3,7 +3,7 @@
 import { api, kv } from 'sdk';
 import { LISTS, LEARN_MORE_URL } from './config.js';
 import { esc, parseCommand, isOwner, reply, me } from './util.js';
-import { rightsOf, sendChecklist } from './setup.js';
+import { rightsOf, sendChecklist, startSweep } from './setup.js';
 import { checkUser } from './lists.js';
 
 const OWNER_HELP =
@@ -20,7 +20,8 @@ async function publicHelp() {
 }
 
 // "/start setup_-100123": an admin tapped "Finish setup" in a group.
-async function startSetup(message, chatIdStr) {
+// "/start sweep_-100123": an admin tapped "Get scam sweep results" in a group.
+async function startSetup(message, chatIdStr, what = 'setup') {
   const chatId = Number(chatIdStr);
   const from = message.from;
   let chat, mine, theirs;
@@ -36,17 +37,19 @@ async function startSetup(message, chatIdStr) {
     return;
   }
   if (theirs.status !== 'administrator' && theirs.status !== 'creator') {
-    await reply(message, `Only admins of ${esc(chat.title)} can set me up there.`);
+    await reply(message, `Only admins of ${esc(chat.title)} can do that.`);
     return;
   }
-  await sendChecklist({ id: chatId, title: chat.title }, from.id, rightsOf(mine));
+  if (what === 'sweep') await startSweep({ id: chatId, title: chat.title }, [from.id]);
+  else await sendChecklist({ id: chatId, title: chat.title }, from.id, rightsOf(mine));
 }
 
 export async function privateMessage(message) {
   const from = message.from;
   const c = parseCommand(message.text || '');
 
-  if (c?.cmd === 'start' && /^setup_-?\d+$/.test(c.args[0] || '')) return startSetup(message, c.args[0].slice(6));
+  const deep = c?.cmd === 'start' && /^(setup|sweep)_(-?\d+)$/.exec(c.args[0] || '');
+  if (deep) return startSetup(message, deep[2], deep[1]);
 
   const owner = await isOwner(from.id);
   if (c?.cmd === 'claim') {

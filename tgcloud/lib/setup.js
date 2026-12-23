@@ -3,6 +3,9 @@
 //
 // Nothing is stored. The checklist DM's message id is kept in the cache for a day so it can
 // be edited in place; if the cache forgets it, a fresh checklist is sent instead.
+// The sweep needs no "already done" flag: it starts only on the update where the last missing
+// right is granted (Telegram sends the old and new rights), or when the bot is added with all
+// of them already.
 import { api, cache, tasks } from 'sdk';
 import { NEEDED_RIGHTS, LEARN_MORE_URL, LISTS, NEW_DOMAIN_DAYS } from './config.js';
 import { esc, send, me } from './util.js';
@@ -46,7 +49,7 @@ function checklistText(title, rights) {
   const lines = [`🔧 <b>Setting up ${esc(title)}</b>`, ''];
   for (const n of NEEDED_RIGHTS) lines.push(`${rights[n.key] ? '✅' : '⬜️'} ${n.label}`);
   if (allSet(rights)) {
-    lines.push('', "🎉 All set! I'm now protecting the chat.", "I'm running a one-time scam sweep of the current members. The results will come here.");
+    lines.push('', "🎉 All set! I'm now protecting the chat.");
   } else {
     lines.push('',
       'How: open the group → tap its name → <b>Administrators</b> (or Edit → Administrators) → ' +
@@ -64,7 +67,6 @@ export async function sendChecklist(chat, adminId, rights) {
   try {
     const sent = await send(adminId, checklistText(chat.title, rights), { reply_markup: checklistKeyboard(chat.id, rights) });
     await cache.set(`setupmsg:${chat.id}`, { userId: adminId, messageId: sent.message_id }, { ttl: 86400 });
-    if (allSet(rights)) await startSweepOnce(chat, adminId);
     return true;
   } catch (e) {
     return false;
@@ -83,23 +85,38 @@ export async function editChecklist(chat, rights, target) {
     const d = String(e.description || e.message || '');
     if (!/not modified/i.test(d)) return false;
   }
-  if (allSet(rights)) await startSweepOnce(chat, target.userId);
   return true;
 }
 
-// The bot's rights changed in a chat it was already in.
+// The bot's rights changed in a chat it was already in. Returns the id of the admin whose
+// DM shows the checklist (or null).
 export async function rightsChanged(chat, rights, byUser) {
   const target = await cache.get(`setupmsg:${chat.id}`);
-  if (target && (await editChecklist(chat, rights, target))) return;
-  if (byUser && !byUser.is_bot) await sendChecklist(chat, byUser.id, rights);
+  if (target && (await editChecklist(chat, rights, target))) return target.userId;
+  if (byUser && !byUser.is_bot && (await sendChecklist(chat, byUser.id, rights))) return byUser.id;
+  return null;
 }
 
-// Run the scam sweep once per chat, reporting to `adminId`. The cache entry only stops it
-// running twice in a row; it isn't a record of anything.
-export async function startSweepOnce(chat, adminId) {
-  if (!(await cache.add(`swept:${chat.id}`, 1, { ttl: 2592000 }))) return;
-  await tasks.enqueue('sweep', {
-    chatId: chat.id, title: chat.title || String(chat.id), reportTo: adminId,
-    started: Math.floor(Date.now() / 1000), cursor: 0, checked: 0, failed: 0, errors: [], matches: [],
-  });
+// Run the one-time scam sweep, reporting to the first of `adminIds` the bot can DM.
+// If it can't DM any of them, post a button in the group that an admin can tap to get it.
+export async function startSweep(chat, adminIds) {
+  for (const id of [...new Set(adminIds.filter(Boolean))]) {
+    try {
+      await send(id, `🔎 Running a one-time scam sweep of <b>${esc(chat.title)}</b>: checking whether anyone ` +
+        `already in the chat is on a spam list. The results will come here in a few minutes.`);
+    } catch { continue; }
+    await tasks.enqueue('sweep', {
+      chatId: chat.id, title: chat.title || String(chat.id), reportTo: id,
+      started: Math.floor(Date.now() / 1000), cursor: 0, checked: 0, failed: 0, errors: [], matches: [],
+    });
+    return true;
+  }
+  const bot = await me();
+  try {
+    await send(chat.id, "🔎 I'm ready to check whether anyone already here is on a spam list. " +
+      "An admin can tap below to get the results in a DM.", {
+      reply_markup: { inline_keyboard: [[{ text: '🔎 Get scam sweep results', url: `https://t.me/${bot.username}?start=sweep_${chat.id}` }]] },
+    });
+  } catch {}
+  return false;
 }
