@@ -2,7 +2,8 @@
 // and the two link-check API keys (in kv), because there's no other place for secrets.
 import { api, kv } from 'sdk';
 import { LISTS, LEARN_MORE_URL } from './config.js';
-import { esc, parseCommand, isOwner, reply, me } from './util.js';
+import { esc, parseCommand, isOwner, ownerId, reply, me } from './util.js';
+import { OWNER_ID } from './config.js';
 import { rightsOf, sendChecklist, startSweep } from './setup.js';
 import { checkUser } from './lists.js';
 
@@ -53,6 +54,10 @@ export async function privateMessage(message) {
 
   const owner = await isOwner(from.id);
   if (c?.cmd === 'claim') {
+    if (OWNER_ID) {
+      await reply(message, owner ? 'You already own this bot (set in config.js).' : 'This bot already has an owner.');
+      return;
+    }
     if (await kv.add('owner', from.id)) {
       await reply(message, '👑 You own this bot now. Add the link-check keys next:\n\n' + OWNER_HELP);
     } else {
@@ -62,7 +67,7 @@ export async function privateMessage(message) {
   }
 
   if (!c || !owner || c.cmd === 'start' || c.cmd === 'help') {
-    const ownerSet = (await kv.get('owner')) != null;
+    const ownerSet = (await ownerId()) != null;
     await reply(message, owner ? OWNER_HELP
       : (await publicHelp()) + (ownerSet ? '' : '\n\nNo owner yet: send /claim to become the owner.'));
     return;

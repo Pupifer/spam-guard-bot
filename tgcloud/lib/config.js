@@ -1,5 +1,9 @@
 // Everything you might want to change lives here. Edit, then `npx tgcloud push`.
 
+// Your Telegram user ID (a number). When set, you're the owner and /claim is turned off.
+// Leave null to claim the bot by DMing it /claim instead. To find your ID, DM @userinfobot.
+export const OWNER_ID = null;
+
 // Shown in the hello message. Placeholder until there's a real page.
 export const LEARN_MORE_URL = 'https://example.com/spam-guard';
 

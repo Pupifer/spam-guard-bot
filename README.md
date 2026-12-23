@@ -75,11 +75,20 @@ Cache entries can disappear at any time, and the bot still works when they do. A
 
 ## Deploying
 
-You need Node.js 18+ and a bot from [@BotFather](https://t.me/BotFather) with **Serverless** turned on.
+You need Node.js 18 or newer.
 
-In @BotFather, also turn **privacy mode off** (`/setprivacy` → Disable). This is what lets the bot check links and see `@admin` as a regular member. With privacy mode on, it only sees ordinary messages in groups where it's an admin. Telegram may only apply the change to groups the bot is added to afterwards, so remove and re-add the bot anywhere it was already a member.
+### 1. Set up the bot in @BotFather
 
-One tradeoff: with privacy mode off, every message in every group runs the bot, and members can see that it has access to messages.
+1. `/newbot` to create it, then turn on **Serverless** for it.
+2. **Privacy mode off** (`/setprivacy` → Disable). This lets the bot check links and see `@admin` as a regular member. With privacy mode on, it only sees ordinary messages in groups where it's an admin. Telegram may only apply this to groups the bot joins afterwards, so remove and re-add it anywhere it's already a member. The tradeoff: every message in every group runs the bot, and members can see that it has access to messages.
+3. **Default admin rights for groups:** in the bot's settings, set them to **Ban users** and **Delete messages** only, with everything else off. When someone adds the bot as an admin, Telegram pre-ticks exactly those two. They can still change them, and a non-admin add is unaffected.
+4. **Command list** (`/setcommands`):
+   ```
+   admin - Call the group's admins
+   ```
+   This puts `/admin` in members' command menu.
+
+### 2. Deploy
 
 ```sh
 npm install
@@ -88,10 +97,16 @@ npx tgcloud login      # paste the bot token
 npx tgcloud push       # deploy
 ```
 
+### 3. Become the owner and add the keys
+
+The owner is the only one who can set the link-check keys. Telegram doesn't let a bot see who created it in BotFather, so set the owner one of two ways:
+
+- **In config (recommended):** put your Telegram user ID in `OWNER_ID` in `tgcloud/lib/config.js` before pushing. `/claim` is then turned off. Your ID isn't secret; @userinfobot will tell you what it is.
+- **Or claim it:** DM the bot `/claim` right after the first push. The first person to send it becomes the owner, so don't wait.
+
 Then DM the bot:
 
 ```
-/claim                       # become the owner
 /setkey gsb <Google Safe Browsing API key>
 /setkey urlhaus <URLhaus Auth-Key>
 ```
@@ -104,6 +119,7 @@ To redeploy after a change: `npm run deploy`. To see logs: `npm run logs`.
 
 Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 
+- `OWNER_ID`: your Telegram user ID, so you don't need `/claim`.
 - `LEARN_MORE_URL`: the "Learn more" link in the hello. It's a placeholder for now.
 - `LISTS`: the spam lists. Add a downloaded list (`kind: 'list'`) or a per-person lookup (`kind: 'lookup'`) here.
 - `SHORTENERS`: the short-link domains that get followed.

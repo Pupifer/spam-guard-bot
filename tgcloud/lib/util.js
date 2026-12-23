@@ -1,4 +1,5 @@
 import { api, cache, kv } from 'sdk';
+import { OWNER_ID } from './config.js';
 
 export function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -28,9 +29,16 @@ export function parseCommand(text) {
   return { cmd: m[1].toLowerCase(), rest, args: rest ? rest.split(/\s+/) : [] };
 }
 
-export async function isOwner(userId) {
+// The owner is OWNER_ID from config.js if set, otherwise whoever sent /claim first.
+export async function ownerId() {
+  if (OWNER_ID) return Number(OWNER_ID);
   const o = await kv.get('owner');
-  return o != null && Number(o) === Number(userId);
+  return o == null ? null : Number(o);
+}
+
+export async function isOwner(userId) {
+  const o = await ownerId();
+  return o != null && o === Number(userId);
 }
 
 // The bot's own id and username (they never change, so a day of caching is fine).
