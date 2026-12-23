@@ -1,6 +1,7 @@
 {
   "name": "spam-guard-bot",
   "private": true,
+  "description": "Pup & Furry De-Scamming Bot (@pupfurryscambot): a stateless Telegram group bot on Telegram Serverless",
   "type": "module",
   "scripts": {
     "deploy": "tgcloud push",

@@ -4,8 +4,8 @@
 // Leave null to claim the bot by DMing it /claim instead. To find your ID, DM @userinfobot.
 export const OWNER_ID = null;
 
-// Shown in the hello message. Placeholder until there's a real page.
-export const LEARN_MORE_URL = 'https://example.com/spam-guard';
+// Shown in the hello message.
+export const LEARN_MORE_URL = 'https://pupifer.com/scam-bot';
 
 // Spam lists.
 //   kind 'list'   — downloaded in full. Checked on every join and used by the one-time scam sweep.

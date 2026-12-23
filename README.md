@@ -1,6 +1,10 @@
-# Spam Guard bot
+# Pup & Furry De-Scamming Bot
 
-A small Telegram group bot that keeps spammers and scam links out of a chat. It runs on [Telegram Serverless](https://core.telegram.org/bots/serverless), so there's no server to look after. It keeps no chat data and no per-chat settings: it only acts on what it sees as it happens.
+**[@pupfurryscambot](https://t.me/pupfurryscambot)** is a small, free Telegram group bot that keeps spammers and scam links out of a chat. [Add it to your group](https://t.me/pupfurryscambot?startgroup=true) · [About the bot](https://pupifer.com/scam-bot)
+
+It runs on [Telegram Serverless](https://core.telegram.org/bots/serverless), so there's no server to look after. It keeps no chat data and no per-chat settings: it only acts on what it sees as it happens.
+
+Questions? Message [@pupifer_dog](https://t.me/pupifer_dog) on Telegram.
 
 ## Two ways to run it
 
@@ -138,7 +142,7 @@ Add the bot to a group, either as a regular member (it warns) or as an admin (it
 Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 
 - `OWNER_ID`: your Telegram user ID, so you don't need `/claim`.
-- `LEARN_MORE_URL`: the "Learn more" link in the hello. It's a placeholder for now.
+- `LEARN_MORE_URL`: the "Learn more" link in the hello (currently pupifer.com/scam-bot).
 - `LISTS`: the spam lists. Add a downloaded list (`kind: 'list'`) or a per-person lookup (`kind: 'lookup'`) here.
 - `SHORTENERS`: the short-link domains that get followed.
 - `NEW_DOMAIN_DAYS`: how new a website must be to be flagged (default 30).
