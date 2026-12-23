@@ -169,6 +169,23 @@ check('first check after outage re-downloads', calls('FETCH').filter((c) => /cou
 reset(); await join(user(90000013, 'Z'));
 check('next joins use the cached list (no download)', calls('FETCH').filter((c) => /countersign/.test(c.params.url)).length === 0 && calls('banChatMember').length === 1);
 
+console.log('Bot without admin rights');
+botRights = { status: 'member' };
+M.apiImpl.banChatMember = () => { const e = new Error('x'); e.code = 400; e.description = 'Bad Request: not enough rights to restrict/unrestrict chat member'; throw e; };
+reset(); await message(msg(user(90000030), GROUP, null, { new_chat_members: [user(90000030, 'Sus')] }));
+check('not admin: join seen via "joined" notice, chat warned', lastText(GROUP.id).includes('Heads up') && lastText(GROUP.id).includes("can't remove them"), lastText(GROUP.id));
+reset(); await message(msg(user(222), GROUP, null, { new_chat_members: [user(90000031, 'Sus2')] }));
+check('not admin: listed person added by an admin -> admin-added notice', lastText(GROUP.id).includes('added them'), lastText(GROUP.id));
+reset(); await message(msg(user(44444446), GROUP, null, { new_chat_members: [user(44444446, 'Fine')] }));
+check('not admin: clean joiner, nothing posted', sends().length === 0);
+M.apiImpl.banChatMember = undefined;
+M.apiImpl.deleteMessage = () => { const e = new Error('x'); e.code = 400; e.description = "Bad Request: message can't be deleted"; throw e; };
+reset(); await message(urlMsg(user(44444444), 'win https://evil.example/zz9', 'https://evil.example/zz9'));
+const warn = sends(GROUP.id).at(-1)?.params;
+check('no delete right: replies to the message with a warning', warn?.text.includes('Careful') && warn?.text.includes('evil[.]example') && warn?.reply_parameters, warn?.text);
+M.apiImpl.deleteMessage = undefined;
+botRights = { status: 'administrator', can_restrict_members: true, can_delete_messages: true };
+
 console.log('@admin');
 reset(); await message(msg(user(44444444), GROUP, 'help @admin'));
 const at = lastText(GROUP.id);

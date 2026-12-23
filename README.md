@@ -20,6 +20,18 @@ A small Telegram group bot that keeps spammers and scam links out of a chat. It 
   3. ticks each item off as it's granted;
   4. once everything is set, runs a one-time scam sweep and sends the results to that admin.
 
+## Without full permissions
+
+The bot still helps when it isn't fully set up. It just warns instead of acting:
+
+| Bot's status in the group | Listed person joins | Bad link posted |
+|---|---|---|
+| Admin with "Ban users" and "Delete messages" | Removed, and the chat is told | Deleted, and the chat is told |
+| Admin without one of those | "Heads up: X is on a spam list, an admin should remove them" | Replies "Careful: this link is…, an admin should delete it" |
+| Not an admin | Same warning (seen through the "X joined" notice) | Same warning, but only if privacy mode is off (see Deploying) |
+
+Each warning also says which permission would let the bot handle it itself.
+
 ## Setup flow
 
 1. **Add the bot to the group.** It posts a hello. If permissions are missing, the hello has a **🔧 Finish setup** button.
@@ -64,6 +76,8 @@ Cache entries can disappear at any time, and the bot still works when they do. A
 
 You need Node.js 18+ and a bot from [@BotFather](https://t.me/BotFather) with **Serverless** turned on.
 
+In @BotFather, also turn **privacy mode off** (`/setprivacy` → Disable). Without this, a bot that isn't an admin can't see ordinary messages, so it can't warn about links. Admin bots see everything either way. Telegram may only apply the change to groups the bot is added to afterwards, so remove and re-add the bot anywhere it was already a member.
+
 ```sh
 npm install
 npx tgcloud init       # links the folder; doesn't overwrite these files
@@ -99,7 +113,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 70 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 74 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 

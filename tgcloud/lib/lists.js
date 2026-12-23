@@ -119,6 +119,6 @@ export async function announceRemoval(chatId, user, src) {
 
 export async function announceCantRemove(chatId, user, src) {
   await send(chatId,
-    `⚠️ ${mention(user)} is on the <b>${esc(src.name)}</b> spam list, but I can't remove them. ` +
-    `Admins: I need to be an admin with "Ban users".`);
+    `⚠️ Heads up: ${mention(user)} is on the <b>${esc(src.name)}</b> spam list. I can't remove them, so an admin should.\n` +
+    `<i>Make me an admin with "Ban users" and I'll remove listed accounts myself.</i>`);
 }

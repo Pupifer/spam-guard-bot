@@ -1,6 +1,10 @@
 // What happens in groups: join checks, @admin, and link checks. All live; nothing stored.
 import { api } from 'sdk';
-import { esc, mention, defang, reply, send, isAdminOf } from './util.js';
+import { esc, mention, defang, reply, send, isAdminOf, me } from './util.js';
+
+async function botIsAdmin(chatId) {
+  return isAdminOf(chatId, (await me()).id);
+}
 import { checkUser, kick, announceRemoval, announceCantRemove } from './lists.js';
 import { extractUrls, checkLinks } from './links.js';
 
@@ -72,8 +76,8 @@ async function linkCheck(message) {
     await api.deleteMessage({ chat_id: message.chat.id, message_id: message.message_id });
   } catch (e) {
     console.warn('delete failed', e.description || e.message);
-    await send(message.chat.id, `⚠️ ${who} posted a link to <code>${esc(defang(bad[0].domain))}</code>, which is ${esc(bad[0].reason)}. Don't open it! ` +
-      'Admins: I need "Delete messages" to remove links like this.');
+    await reply(message, `⚠️ Careful: ${who} posted a link to <code>${esc(defang(bad[0].domain))}</code>, which is ${esc(bad[0].reason)}. ` +
+      `Don't open it. An admin should delete this message.\n<i>Give me "Delete messages" and I'll remove links like this myself.</i>`);
     return;
   }
   const b = bad[0];
@@ -84,7 +88,15 @@ async function linkCheck(message) {
 }
 
 export async function handleGroupMessage(message, { edited = false } = {}) {
-  if (message.new_chat_members || message.left_chat_member) return; // joins come via chat_member
+  if (message.left_chat_member) return;
+  if (message.new_chat_members) {
+    // Admin bots get joins as chat_member updates; only a bot that isn't an admin needs
+    // these "X joined" notices. Asking Telegram each time keeps this stateless.
+    if (!(await botIsAdmin(message.chat.id))) {
+      for (const u of message.new_chat_members) await handleJoin(message.chat, u, message.from);
+    }
+    return;
+  }
   const text = message.text || message.caption || '';
   if (!edited) {
     if (/^\/admins?(@\w+)?(\s|$)/i.test(text) || ADMIN_TAG.test(text)) await callAdmins(message);

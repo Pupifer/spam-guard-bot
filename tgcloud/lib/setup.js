@@ -39,7 +39,7 @@ export async function hello(chat, rights) {
     `I don't store anything about this chat or its members. <a href="${esc(LEARN_MORE_URL)}">Learn more</a>`;
   const extra = {};
   if (!allSet(rights)) {
-    text += '\n\n🔧 Admins: I still need a couple of permissions before I can start.';
+    text += "\n\n🔧 Admins: I still need a couple of permissions. Until then I'll warn the chat about listed accounts and bad links, but I can't remove them.";
     extra.reply_markup = { inline_keyboard: [[{ text: '🔧 Finish setup', url: await setupLink(chat.id) }]] };
   }
   try { await send(chat.id, text, extra); } catch (e) { console.warn('hello failed', e.description || e.message); }
@@ -54,7 +54,8 @@ function checklistText(title, rights) {
     lines.push('',
       'How: open the group → tap its name → <b>Administrators</b> (or Edit → Administrators) → ' +
       (rights.admin ? 'tap me and turn on the missing switches.' : '<b>Add Admin</b> → pick me → turn on "Ban users" and "Delete messages".'),
-      '', 'This list updates by itself as you go.');
+      '', "Until then I'll still warn the chat about listed accounts and bad links, but I can't remove them.",
+      'This list updates by itself as you go.');
   }
   return lines.join('\n');
 }
