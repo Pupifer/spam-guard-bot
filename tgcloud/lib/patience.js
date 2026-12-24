@@ -1,47 +1,57 @@
 // The runtime has no timers, so a request that never answers can't be given up on: the platform
-// ends the whole run and the reply is lost. Two things deal with that.
+// ends the whole run and the reply is lost. So each link or email check queues its next try
+// before it starts. If it finishes, that try does nothing. If it was cut off, or a service
+// couldn't be reached, the next try picks up: answers already in are reused, and only what's
+// missing is asked again. After the last retry comes a wrap-up that asks nobody, so it can't
+// stall: it answers from what's in, and says what couldn't be checked.
 import { cache, tasks } from 'sdk';
 
-const HUNG_MS = 6000;      // an unanswered request older than this counts as hung
-const SKIP_FOR = 60;       // seconds to skip a service after it hangs: long enough for the retry
-                           // to get past it, short enough not to lose checks that would work
-const RETRY_AFTER = 12;    // seconds until an unfinished check is done again
+const RETRIES = 3;
+const WRAP_UP = RETRIES + 1;
+const RETRY_AFTER = 12;    // seconds between tries
+const KEEP = 180;          // seconds a check's answers are kept for its own retries
 
-// 1. Mark a service before asking it, and clear the mark when it answers. If an old mark is
-//    still there, the last request never came back, so skip that service for a minute.
-export async function guarded(service, ask, note) {
-  const key = `slow:${service}`;
-  let since = null;
+export const isLast = (ctx) => !ctx || ctx.last;
+
+// Ask an outside service on behalf of one check. `ask` returns null when it failed. `failed` is
+// called when there's no answer.
+export async function askOnce(ctx, what, ask, failed) {
+  if (!ctx) { const v = await ask(); if (v == null) failed?.(); return v; }
+  const got = `ans:${ctx.id}:${what}`;
   try {
-    since = await cache.get(key);
-    if (since && Date.now() - since > HUNG_MS) { note?.("didn't answer last time, so it's skipped for up to a minute"); return null; }
-    if (!since) await cache.set(key, Date.now(), { ttl: SKIP_FOR });
+    const known = await cache.get(got);
+    if (known) return known.v;
   } catch {}
-  const answer = await ask();
-  try { await cache.delete(key); } catch {}
-  return answer;
+  if (ctx.wrapUp) { failed?.(); return null; }
+  const v = await ask();
+  if (v != null) { try { await cache.set(got, { v }, { ttl: KEEP }); } catch {} }
+  if (v == null) failed?.();
+  return v;
 }
 
-// 2. Queue a second try before starting. If the first one finishes, the second does nothing. If
-//    it was cut off, the second runs and skips whatever hung. claim() is true for only one of
-//    them, so nobody gets two replies.
+// claim() is true for only one try, so nobody gets two replies.
 const claimer = (id) => async () => {
   try { return await cache.add(`done:${id}`, 1, { ttl: 300 }); } catch { return true; }
 };
 
-export async function withRetry(kind, job, run) {
-  const id = Math.random().toString(36).slice(2, 12);
-  try { await tasks.enqueue('recheck', { kind, id, job }, { delay: RETRY_AFTER }); }
-  catch (e) { console.warn('retry not queued', e.description || e.message); }
+// `run(job, claim, ctx)` returns false when something couldn't be checked and is worth another try.
+async function attempt(kind, id, n, job, run) {
+  let queued = false;
+  if (n < WRAP_UP) {
+    try { await tasks.enqueue('recheck', { kind, id, n: n + 1, job }, { delay: RETRY_AFTER }); queued = true; }
+    catch (e) { console.warn('retry not queued', e.description || e.message); }
+  }
   const claim = claimer(id);
-  await run(job, claim);
-  await claim(); // finished, even if there was nothing to say
+  const finished = await run(job, claim, { id, attempt: n, last: !queued, wrapUp: n === WRAP_UP });
+  if (finished !== false) await claim(); // finished, even if there was nothing to say
 }
 
-export async function retry({ id, job }, run) {
+export const withRetry = (kind, job, run) => attempt(kind, Math.random().toString(36).slice(2, 12), 0, job, run);
+
+export async function retry({ kind, id, n, job }, run) {
   if (await cache.get(`done:${id}`)) return;
-  console.warn('a check was cut off; trying again');
-  await run(job, claimer(id));
+  console.warn(`a check didn't finish; ${n === WRAP_UP ? 'wrapping up' : `retry ${n} of ${RETRIES}`}`);
+  await attempt(kind, id, n, job, run);
 }
 
 // Only what a reply needs, for the queue: no message text.

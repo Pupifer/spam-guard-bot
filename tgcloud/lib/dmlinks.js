@@ -1,9 +1,9 @@
 // Link and email checks by DM: anyone can send or forward the bot a link or address and get a verdict with reasons.
 // Nothing about the message is kept, apart from a one-minute counter that stops flooding.
 import { cache } from 'sdk';
-import { NEW_DOMAIN_DAYS, DEEPER_EMAIL_CHECKS } from './config.js';
+import { NEW_DOMAIN_DAYS, DEEPER_EMAIL_CHECKS, FILE_HOSTS } from './config.js';
 import { esc, defang, reply } from './util.js';
-import { withRetry, slimMessage } from './patience.js';
+import { withRetry, slimMessage, isLast } from './patience.js';
 import { emailVerdict } from './emails.js';
 import { extractUrls, inspectLinks, hostOf, registrable } from './links.js';
 
@@ -40,7 +40,23 @@ function badLine(b) {
   return `🚫 <b>Looks bad:</b> ${where}\nWhy: it's ${esc(b.reason)}. I wouldn't open it.`;
 }
 
+// Does this link lead to a file? Either a file-sharing site, or an address ending like a file
+// that can run or hide something.
+const RISKY_FILE = /\.(exe|msi|scr|bat|cmd|com|ps1|vbs|js|jar|apk|dmg|pkg|iso|img|lnk|zip|rar|7z|docm|xlsm)$/i;
+function fileNote(url) {
+  const host = hostOf(url) || '';
+  if (FILE_HOSTS.has(host.replace(/^www\./, '')) || FILE_HOSTS.has(registrable(host))) return 'It leads to a file-sharing site';
+  const path = /^[a-z]+:\/\/[^/?#]+([^?#]*)/i.exec(url)?.[1] || '';
+  return RISKY_FILE.test(path) ? 'It leads straight to a file' : null;
+}
+
 function cleanLine(c) {
+  const file = fileNote(c.dest);
+  const note = file ? `\n📁 ${file}, and I can't check what's inside. Only download it if you know who sent it and were expecting it, and scan it before you open it.` : '';
+  return verdictLine(c, !!file) + note;
+}
+
+function verdictLine(c, isFile) {
   const from = hostOf(c.url), host = (hostOf(c.dest) || c.dest).slice(0, 100);
   const name = (from && from !== host ? `<code>${esc(defang(from))}</code>, which goes to ` : '') + `<code>${esc(defang(host))}</code>`;
   const passed = [c.google && 'Google Safe Browsing', c.urlhaus && 'URLhaus'].filter(Boolean);
@@ -61,7 +77,7 @@ function cleanLine(c) {
   }
   const tg = ['t.me', 'telegram.me', 'telegram.dog'].includes(registrable(host))
     ? " It opens in Telegram, and I can't judge the chat or person behind it." : '';
-  return `✅ <b>Looks safe:</b> ${name}\nWhy: ${esc(because)}.${tg}`;
+  return `${isFile ? '❔ <b>Link looks OK, file not checked:</b>' : '✅ <b>Looks safe:</b>'} ${name}\nWhy: ${esc(because)}.${tg}`;
 }
 
 export async function checkDm(message, urls, emails) {
@@ -72,11 +88,14 @@ export async function checkDm(message, urls, emails) {
   await withRetry('dm', { message: slimMessage(message), urls: urls.slice(0, 100), emails: emails.slice(0, 100) }, answerDm);
 }
 
-// Do the checks and reply. `claim` is false if another try has already answered.
-export async function answerDm({ message, urls, emails }, claim) {
-  const { bad, clean } = await inspectLinks(urls.slice(0, MAX_LINKS));
+// Do the checks and reply, or return false to try again if something couldn't be checked.
+// `claim` is false if another try has already answered.
+export async function answerDm({ message, urls, emails }, claim, ctx) {
+  if (ctx?.attempt === 1) await reply(message, "⏳ One of the checks is slow to answer. I'm trying again and will reply within a minute.");
+  const { bad, clean } = await inspectLinks(urls.slice(0, MAX_LINKS), undefined, ctx);
   const mails = [];
-  for (const a of emails.slice(0, MAX_EMAILS)) mails.push(await emailVerdict(a));
+  for (const a of emails.slice(0, MAX_EMAILS)) mails.push(await emailVerdict(a, ctx));
+  if (!isLast(ctx) && (clean.some((c) => c.missed) || mails.some((m) => m.missed))) return false;
   const parts = [...bad.map(badLine), ...clean.map(cleanLine), ...mails.map((m) => m.text)];
   if (urls.length > MAX_LINKS) parts.push(`I checked the first ${MAX_LINKS} of ${urls.length} links. Send the others separately.`);
   if (emails.length > MAX_EMAILS) parts.push(`I checked the first ${MAX_EMAILS} of ${emails.length} email addresses. Send the others separately.`);

@@ -92,6 +92,19 @@ export const BRANDS = [
   'wellsfargo', 'usps', 'fedex', 'shopify', 'etsy', 'ebay', 'ticketmaster', 'eventbrite', 'airbnb', 'discord',
 ];
 
+// Places where anyone can upload something. URLhaus lists some files on them, so a whole site
+// here isn't called bad because of someone else's upload; each link is still checked.
+// FILE_HOSTS also get a note in DMs that the file itself can't be checked.
+export const FILE_HOSTS = new Set([
+  'dropbox.com', 'dropboxusercontent.com', 'drive.google.com', 'mediafire.com', 'mega.nz', 'wetransfer.com', 'we.tl',
+  'onedrive.com', 'onedrive.live.com', '1drv.ms', 'sharepoint.com', 'box.com', 'sourceforge.net', 'archive.org',
+  'gofile.io', 'catbox.moe', 'pixeldrain.com', 'sendspace.com', 'zippyshare.com', '4shared.com',
+]);
+export const SHARED_HOSTS = new Set([
+  'githubusercontent.com', 'gitlab.com', 'bitbucket.org', 'googleusercontent.com', 'googleapis.com', 'cloudfront.net',
+  'amazonaws.com', 'discordapp.com', 'pastebin.com', 'imgur.com',
+]);
+
 // The bot needs these admin rights. Labels match Telegram's admin settings screen.
 export const NEEDED_RIGHTS = [
   { key: 'admin', label: 'Make me an admin' },

@@ -4,9 +4,10 @@
 // current step is kept in the cache, so if the run is cut off, the retry can say where.
 import { cache, kv } from 'sdk';
 import { esc, defang, reply } from './util.js';
-import { guarded, withRetry, slimMessage } from './patience.js';
+import { withRetry, slimMessage } from './patience.js';
 import { safeBrowsing, urlhaus, domainAgeDays, hostOf, registrable, inspectLinks } from './links.js';
 import { checkDm } from './dmlinks.js';
+import { listInfo } from './hauslist.js';
 
 const headOf = (host) => `🔧 Tested the checks with <code>${esc(defang(host))}</code>`;
 
@@ -23,21 +24,26 @@ async function runTest({ message, host, key }, claim) {
   const url = `http://${host}/`;
   const [gsbKey, uhKey] = await kv.getMany(['key:gsb', 'key:urlhaus']);
 
-  for (const [name, ready, service, run] of [
-    ['Google Safe Browsing', gsbKey, 'google', (note) => safeBrowsing([url], gsbKey, note)],
-    ['URLhaus, link', uhKey, 'urlhaus', (note) => urlhaus('url', 'url', url, uhKey, note)],
-    ['URLhaus, site', uhKey, 'urlhaus', (note) => urlhaus('host', 'host', host, uhKey, note)],
-    ['Domain age (RDAP)', true, 'rdap', (note) => domainAgeDays(registrable(host), note)],
+  for (const [name, ready, run] of [
+    ['Google Safe Browsing', gsbKey, (note) => safeBrowsing([url], gsbKey, note)],
+    ['URLhaus, link', uhKey, (note) => urlhaus('url', 'url', url, uhKey, note)],
+    ['URLhaus, site', uhKey, (note) => urlhaus('host', 'host', host, uhKey, note)],
+    ['Domain age (RDAP)', true, (note) => domainAgeDays(registrable(host), note)],
   ]) {
     if (!ready) { lines.push(`⬜️ ${name}: no key set`); continue; }
     await at(name);
     const t0 = Date.now();
     let why = '';
     const note = (m) => { why = m; };
-    const r = await guarded(service, () => run(note), note);
+    const r = await run(note);
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
     lines.push(r != null ? `✅ ${name}: answered (${secs}s)` : `❌ ${name}: ${esc(why || 'no answer')} (${secs}s)`);
   }
+
+  const list = await listInfo();
+  lines.push(list
+    ? `✅ Local URLhaus list: ${list.count} links, ${Math.round((Date.now() - list.at) / 60000)} min old`
+    : '⬜️ Local URLhaus list: not downloaded yet');
 
   for (const [name, run] of [
     ['Full link check', () => inspectLinks([url], (step) => at(`Full link check, ${step}`))],

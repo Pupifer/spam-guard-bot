@@ -31,7 +31,7 @@ Each warning also says which permission would let the bot handle it itself.
   - The chat is told what was flagged and who posted it. The domain is written so it can't be clicked, e.g. `evil[.]example`.
   - Edited messages and links hidden behind text are checked too. Bad links from admins get a warning reply but are never deleted.
   - Links found to be bad are remembered for up to a week, shared across every chat, so a repost is handled without new lookups. Clean links aren't remembered: they're checked fresh each time.
-- **Checks links by DM.** Anyone can send or forward the bot a link and it replies with a verdict (looks safe, be careful, looks bad, or can't tell) and why. If a check couldn't run, it says so instead of calling the link safe. Up to 5 links per message and 10 messages a minute per person.
+- **Checks links by DM.** Anyone can send or forward the bot a link and it replies with a verdict (looks safe, be careful, looks bad, or can't tell) and why. If a check couldn't run, it says so instead of calling the link safe. For file-sharing sites and direct downloads, it says it can't check the file itself. Up to 5 links per message and 10 messages a minute per person.
 - **Checks email addresses**, posted in groups or sent by DM. The address is looked up on [StopForumSpam](https://www.stopforumspam.com), and its domain gets the same checks as a link.
   - It also warns when a domain seems to borrow a well-known name, e.g. `paypa1-support.com`.
   - A clean result says "nothing found", never "safe".
@@ -78,9 +78,9 @@ No member lists, no messages and no per-chat settings. This is everything it kee
 | How many link or email messages someone has DMed in the last minute | `cache` | 1 minute |
 | **Until Dec 31, 2026 only:** IDs of groups already picked up by the catch-up sweep, so each is swept once | `kv` | Until Dec 31, 2026 |
 | When a domain was registered (public data, by domain name only: no chat, no poster) | `cache` | 7 days |
-| Which outside service last failed to answer | `cache` | Up to 1 minute |
-| A link or email check in progress: the links and addresses, who posted them, and which message to reply to (no other message text) | Task queue | About 12 seconds |
-| Whether that check finished, under a random ID | `cache` | 5 minutes |
+| A copy of URLhaus's list of malware links from the past 30 days, as fingerprints (public data) | `cache` | Refreshed about every 3 hours; 3 days at most |
+| A link or email check in progress: the links and addresses, who posted them, and which message to reply to (no other message text) | Task queue | 12 seconds, or up to about a minute if a service stalls |
+| That check's answers so far, and whether it finished, under a random ID | `cache` | Up to 5 minutes |
 | The bot's own name and username | `cache` | 1 day |
 | Links found to be bad, by a hash of the URL only (no chat, no poster) | `cache` | Up to 7 days; a "new domain" result only until the domain turns 30 days old |
 
@@ -91,7 +91,8 @@ Cache entries can disappear at any time, and the bot still works when they do. A
 The bot runs on Telegram's servers, but its checks ask outside services:
 
 - **CAS:** the user ID of someone being checked.
-- **Google Safe Browsing and URLhaus:** the link being checked.
+- **Google Safe Browsing:** the link being checked.
+- **URLhaus:** the link being checked, unless it's on the bot's local copy of URLhaus's list.
 - **RDAP:** the link's domain. For .com and .net it goes to the registry (Verisign); for others, to rdap.org, which passes it to the right registry.
 - **StopForumSpam:** an MD5 hash of an email address being checked, not the address itself. Google, URLhaus and RDAP get only its domain.
 - **Link shorteners:** the short link, to see where it goes.
@@ -104,7 +105,7 @@ Countersign's list is downloaded in full, so nobody's ID is sent there. No messa
 - **`@admin` has no cooldown.** A cooldown would mean storing something per chat. So someone can trigger `@admin` repeatedly.
 - **Removed people aren't banned for good.** They're kicked, so they can rejoin; if they're still listed, they're removed again.
 - **Outages let things through (fail-open).** If a list, Google, URLhaus or the domain-age lookup can't be reached, the person or link is let through instead of being removed by mistake.
-- **Outside services can stall.** The platform has no timeouts, so one that never answers ends the whole run. The check is then redone about 12 seconds later, and the stalled service is skipped for up to a minute, then tried again. DMs say which check was skipped.
+- **Outside services can stall.** The platform has no timeouts, so one that never answers ends the whole run. Each check is therefore retried up to 3 times, 12 seconds apart, reusing the answers it already has. If something still can't be checked, DMs say what; groups stay quiet unless something bad was found.
 - **Domain dates aren't always available.** Some country domains don't publish a registration date. Those links skip the age check, but Google and URLhaus still check them.
 
 ## Deploying
@@ -179,6 +180,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 - `SHORTENERS`: the short-link domains that get followed.
 - `NEW_DOMAIN_DAYS`: how recently a domain must have been registered to be flagged (default 30).
 - `OLD_DOMAINS`: big sites that skip the domain-age lookup.
+- `FILE_HOSTS`: file-sharing sites, where one bad upload doesn't make the whole site bad.
 
 ## Tests
 
@@ -186,7 +188,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 180 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 196 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 
@@ -194,9 +196,9 @@ This runs 180 scenarios against a stand-in for the platform (`test/mock-sdk`), w
 tgcloud/
   handlers/   message, edited_message, chat_member (joins), chat_join_request,
               my_chat_member (bot added / rights changed), callback_query (buttons)
-  lib/        config, lists (spam lists), links (link checks), dmlinks (checks by DM), emails, md5, patience (services that stall), diag (/test), group (joins, @admin, links),
+  lib/        config, lists (spam lists), links (link checks), dmlinks (checks by DM), emails, md5, patience (retries when a service stalls), hauslist (local URLhaus list), diag (/test), group (joins, @admin, links),
               setup (hello + checklist), sweep (one-time scam sweep), commands (DM), util
-  tasks/      sweep (one batch of the scam sweep), recheck (second try for a check that was cut off)
+  tasks/      sweep (one batch of the scam sweep), recheck (retries for a check that didn't finish), hauslist (refreshes the URLhaus list)
   schema.js   empty on purpose: no database
 test/         stand-in sdk and scenarios
 docs/         Telegram Serverless SDK reference

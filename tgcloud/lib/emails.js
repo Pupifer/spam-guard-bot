@@ -4,7 +4,7 @@
 import { fetch } from 'sdk';
 import { FREE_EMAIL, BRANDS, EMAIL_BAD_REPORTS, EMAIL_DELETE_REPORTS, EMAIL_DELETE_CONFIDENCE } from './config.js';
 import { esc, defang } from './util.js';
-import { guarded } from './patience.js';
+import { askOnce } from './patience.js';
 import { inspectLinks, registrable } from './links.js';
 import { md5 } from './md5.js';
 
@@ -55,16 +55,18 @@ function age(days) {
 // One verdict per address: `text` for a DM, whether to suggest a `deeper` check, and `warn`,
 // the reason worth telling a whole group (null when there isn't a strong one). `remove` is true
 // when it has enough reports, and enough confidence, for the message to be deleted.
-export async function emailVerdict(address) {
+export async function emailVerdict(address, ctx = null) {
   const domain = address.split('@').pop();
   const free = FREE_EMAIL.has(domain) || FREE_EMAIL.has(registrable(domain));
-  const sfs = await guarded('stopforumspam', () => stopForumSpam(address));
+  let incomplete = false; // some check couldn't be done, so it's worth another try
+  const sfs = await askOnce(ctx, `sfs:${md5(address)}`, () => stopForumSpam(address), () => { incomplete = true; });
   // Reports alone settle it, so don't wait on the slower domain checks: one that hangs or fails
   // would otherwise swallow the answer.
   let site = null;
   if (!free && !(sfs?.listed && sfs.times >= EMAIL_BAD_REPORTS)) {
-    try { site = await inspectLinks([`http://${domain}/`]); }
-    catch (e) { console.warn('domain check failed', e.message); }
+    try { site = await inspectLinks([`http://${domain}/`], undefined, ctx); }
+    catch (e) { console.warn('domain check failed', e.message); incomplete = true; }
+    if (site?.clean.some((c) => c.missed)) incomplete = true;
   }
   const shown = `<code>${esc(address.slice(0, 100))}</code>`;
   const dom = `<code>${esc(defang(domain.slice(0, 100)))}</code>`;
@@ -84,7 +86,7 @@ export async function emailVerdict(address) {
   const borrowed = brand && `${dom} uses the name "${esc(brand)}", but I can't confirm it's really theirs`;
   if (borrowed) careful.push(borrowed);
   if (/(^|\.)xn--/.test(domain) || /[^\x00-\x7f]/.test(domain)) careful.push(`${dom} uses special characters that can imitate another name`);
-  if (careful.length) return { text: `⚠️ <b>Be careful:</b> ${shown}\nWhy: ${careful.join('; ')}.`, deeper: free, warn: borrowed || null };
+  if (careful.length) return { text: `⚠️ <b>Be careful:</b> ${shown}\nWhy: ${careful.join('; ')}.`, deeper: free, warn: borrowed || null, missed: incomplete };
 
   const c = site?.clean[0];
   const ok = [], missed = [];
@@ -99,5 +101,5 @@ export async function emailVerdict(address) {
   if (missed.length) why.push(`I couldn't check ${missed.join(', ')} just now.`);
   if (c?.days != null) why.push(`The domain is ${age(c.days)} old.`);
   if (free) why.push('Anyone can open an address at this free email provider, so its domain tells you nothing. Be suspicious if they claim to be a company.');
-  return { text: `❔ <b>Nothing found:</b> ${shown}\n${why.join(' ')}`, deeper: free, warn: null };
+  return { text: `❔ <b>Nothing found:</b> ${shown}\n${why.join(' ')}`, deeper: free, warn: null, missed: incomplete };
 }

@@ -1,0 +1,6 @@
+{
+  // Background jobs. Times are UTC. The list itself is only downloaded when it's 3+ hours old.
+  "schedules": {
+    "urlhaus-list": { "task": "hauslist", "cron": "23 * * * *" }
+  }
+}

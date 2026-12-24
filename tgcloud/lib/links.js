@@ -2,8 +2,9 @@
 // in a shared cache (by a hash of the URL only, never tied to a chat) so repeats are removed
 // without new lookups.
 import { fetch, kv, cache } from 'sdk';
-import { guarded } from './patience.js';
-import { SHORTENERS, OLD_DOMAINS, NEW_DOMAIN_DAYS } from './config.js';
+import { askOnce } from './patience.js';
+import { onLocalList } from './hauslist.js';
+import { SHORTENERS, OLD_DOMAINS, FILE_HOSTS, SHARED_HOSTS, NEW_DOMAIN_DAYS } from './config.js';
 
 const TWO_PART_SUFFIXES = new Set([
   'co.uk', 'org.uk', 'me.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'org.au', 'co.nz', 'co.jp',
@@ -67,7 +68,7 @@ export function extractUrls(msg, limit = 10) {
 // Where a short link really goes. A HEAD request is made from Telegram's servers and
 // redirects are followed there; the page itself is never downloaded or opened.
 // Returns the final URL, or null if it couldn't be worked out.
-export async function unshorten(url) {
+export async function unshorten(url, failed) {
   try {
     let res = await fetch(url, { method: 'HEAD', headers: { 'User-Agent': 'Mozilla/5.0 (link check)' } });
     if (res.url && res.url !== url) return res.url;
@@ -78,6 +79,7 @@ export async function unshorten(url) {
     }
   } catch (e) {
     console.warn('unshorten failed', e.message);
+    failed?.();
   }
   return null;
 }
@@ -156,121 +158,143 @@ export const domainAgeDays = async (domain, note) => daysSince(await registeredA
 
 // The same, but a date already looked up this week is reused. It's public information, kept by
 // domain name only, with nothing about who posted it or where.
-async function rememberedAgeDays(domain, note) {
+async function rememberedAgeDays(ctx, domain, failed) {
   const key = `reg:${domain}`;
   try {
     const known = await cache.get(key);
     if (known) return daysSince(known);
   } catch {}
-  const t = await guarded('rdap', () => registeredAt(domain, note), note);
+  // 0 stands for "no date published", so that isn't mistaken for a failure.
+  const t = await askOnce(ctx, `rdap:${domain}`, async () => {
+    let bad = false;
+    const r = await registeredAt(domain, () => { bad = true; });
+    return bad ? null : r ?? 0;
+  }, failed) || null;
   if (t != null) { try { await cache.set(key, t, { ttl: REMEMBER_DATE }); } catch {} }
   return daysSince(t);
 }
 
-// Check the links in a group message. Returns [{ url, domain, via, reason }] for the bad ones.
-// If a service can't be reached, the link gets through (fail-open).
-export async function checkLinks(urls) {
-  return (await inspectLinks(urls)).bad;
+// Check the links in a group message. `bad` is [{ url, domain, via, reason }]; `missed` is true
+// if some check couldn't be done.
+export async function checkLinks(urls, ctx) {
+  const { bad, clean } = await inspectLinks(urls, undefined, ctx);
+  return { bad, missed: clean.some((c) => c.missed) };
 }
 
 // The full result: `bad` as above, and `clean` for the rest, saying which checks really ran:
-// [{ url, dest, unresolved, google, urlhaus, days, ageOk, longEstablished }]
-// `trace`, used by /test, is told each step before it starts.
-export async function inspectLinks(urls, trace = async () => {}) {
+// [{ url, dest, unresolved, google, urlhaus, days, ageOk, longEstablished, missed }]
+// `trace`, used by /test, is told each step before it starts. `ctx` is the check these belong
+// to, for retries (see patience.js).
+export async function inspectLinks(urls, trace = async () => {}, ctx = null) {
   if (!urls.length) return { bad: [], clean: [] };
   await trace('reading the keys');
   const [gsbKey, uhKey] = await kv.getMany(['key:gsb', 'key:urlhaus']);
-
-  await trace('looking for known bad links');
-  // Links already known to be bad are removed straight away.
   const bad = [];
   const clean = [];
-  const fresh = [];
+
+  const foundBad = async (it, flaggedUrl, reason, ttl = BAD_TTL) => {
+    const domain = registrable(hostOf(flaggedUrl)) || hostOf(flaggedUrl);
+    const v = { domain, via: flaggedUrl !== it.url ? it.via : null, reason };
+    bad.push({ url: it.url, ...v });
+    await rememberBad([it.url], v, ttl);
+    if (flaggedUrl !== it.url) await rememberBad([flaggedUrl], { domain, via: null, reason }, ttl);
+  };
+
+  await trace('looking for known bad links');
+  const items = [];
   for (const url of urls) {
     const known = await cache.get(badKey(url));
-    if (known) bad.push({ url, ...known });
-    else fresh.push(url);
-  }
-
-  // Each remaining link plus, for short links, where it really goes.
-  const items = [];
-  for (const url of fresh) {
+    if (known) { bad.push({ url, ...known }); continue; }
+    // For a short link, also where it really goes.
     const host = hostOf(url);
-    const item = { url, host, chain: [url], via: null, unresolved: false };
+    const it = { url, chain: [url], via: null, unresolved: false, missed: false };
     if (host && SHORTENERS.has(registrable(host) || host)) {
-      const dest = await guarded(`short:${host}`, () => unshorten(url));
-      if (dest) { item.chain.push(dest); item.via = host; }
-      else item.unresolved = true;
-    }
-    items.push(item);
-  }
-
-  // A short link may lead somewhere already known to be bad.
-  const toCheck = [];
-  for (const it of items) {
-    const knownDest = it.chain.length > 1 ? await cache.get(badKey(it.chain[1])) : null;
-    if (!knownDest) { toCheck.push(it); continue; }
-    const v = { domain: knownDest.domain, via: it.via, reason: knownDest.reason };
-    bad.push({ url: it.url, ...v });
-    await rememberBad([it.url], v, BAD_TTL);
-  }
-
-  await trace('asking Google');
-  const gsb = gsbKey && toCheck.length ? await guarded('google', () => safeBrowsing([...new Set(toCheck.flatMap((i) => i.chain))], gsbKey)) : null;
-
-  for (const it of toCheck) {
-    let reason = null;
-    let uhOk = !!uhKey;
-    let days = null;
-    let ageOk = true; // false when the lookup failed, as opposed to no date being published
-    let flaggedUrl = it.chain[it.chain.length - 1];
-    for (const u of it.chain) {
-      if (gsb?.has(u)) { reason = `flagged by Google Safe Browsing (${String(gsb.get(u)).toLowerCase().replace(/_/g, ' ')})`; flaggedUrl = u; break; }
-    }
-    if (!reason && uhKey) {
-      for (const u of it.chain) {
-        await trace('asking URLhaus about the link');
-        const r = await guarded('urlhaus', () => urlhaus('url', 'url', u, uhKey));
-        if (!r) uhOk = false;
-        if (r && r.query_status === 'ok') { reason = 'a known malware link (URLhaus)'; flaggedUrl = u; break; }
-        const h = hostOf(u);
-        const d = registrable(h);
-        if (h && !(d && OLD_DOMAINS.has(d)) && !SHORTENERS.has(d || h)) {
-          await trace('asking URLhaus about the site');
-          const hr = await guarded('urlhaus', () => urlhaus('host', 'host', h, uhKey));
-          if (!hr) uhOk = false;
-          if (hr && hr.query_status === 'ok' && (hr.urls || []).some((x) => x.url_status === 'online')) {
-            reason = 'a site that is serving malware (URLhaus)'; flaggedUrl = u; break;
-          }
-        }
+      const dest = await askOnce(ctx, `short:${badKey(url)}`, async () => {
+        let failed = false;
+        const d = await unshorten(url, () => { failed = true; });
+        return failed ? null : d ?? '';
+      }, () => { it.missed = true; });
+      if (dest) { it.chain.push(dest); it.via = host; }
+      else it.unresolved = true;
+      const knownDest = dest ? await cache.get(badKey(dest)) : null;
+      if (knownDest) {
+        const v = { domain: knownDest.domain, via: it.via, reason: knownDest.reason };
+        bad.push({ url, ...v });
+        await rememberBad([url], v, BAD_TTL);
+        continue;
       }
     }
-    if (!reason && NEW_DOMAIN_DAYS > 0) {
+    items.push(it);
+  }
+
+  // Google takes them all at once.
+  await trace('asking Google');
+  let gsb = null;
+  if (gsbKey && items.length) {
+    const all = [...new Set(items.flatMap((i) => i.chain))];
+    const hits = await askOnce(ctx, `google:${badKey(all.join(' '))}`, async () => {
+      const m = await safeBrowsing(all, gsbKey);
+      return m && [...m];
+    }, () => { for (const it of items) it.missed = true; });
+    gsb = hits && new Map(hits);
+  }
+
+  // The rest go from quickest to least reliable, so a stalled service holds up as little as
+  // possible: the local list, the domain's age, and then URLhaus live.
+  next: for (const it of items) {
+    for (const u of it.chain) {
+      if (gsb?.has(u)) {
+        await foundBad(it, u, `flagged by Google Safe Browsing (${String(gsb.get(u)).toLowerCase().replace(/_/g, ' ')})`);
+        continue next;
+      }
+    }
+    for (const u of it.chain) {
+      if (await onLocalList(u)) { await foundBad(it, u, 'a known malware link (URLhaus)'); continue next; }
+    }
+
+    let days = null;
+    let ageOk = true; // false when the lookup failed, as opposed to no date being published
+    if (NEW_DOMAIN_DAYS > 0) {
       for (const u of it.chain) {
         const d = registrable(hostOf(u));
         if (!d || OLD_DOMAINS.has(d) || SHORTENERS.has(d)) continue;
         await trace('looking up the domain age');
-        days = await rememberedAgeDays(d, () => { ageOk = false; });
+        days = await rememberedAgeDays(ctx, d, () => { ageOk = false; });
         if (days != null && days < NEW_DOMAIN_DAYS) {
-          reason = `a domain registered ${days} day${days === 1 ? '' : 's'} ago`; flaggedUrl = u;
-          it.ttl = (NEW_DOMAIN_DAYS - days) * 86400; // stop remembering it once the site is old enough
-          break;
+          // Stop remembering it once the site is old enough.
+          await foundBad(it, u, `a domain registered ${days} day${days === 1 ? '' : 's'} ago`, (NEW_DOMAIN_DAYS - days) * 86400);
+          continue next;
         }
       }
     }
-    if (reason) {
-      const domain = registrable(hostOf(flaggedUrl)) || hostOf(flaggedUrl);
-      const v = { domain, via: flaggedUrl !== it.url ? it.via : null, reason };
-      bad.push({ url: it.url, ...v });
-      await rememberBad([it.url], v, it.ttl || BAD_TTL);
-      if (flaggedUrl !== it.url) await rememberBad([flaggedUrl], { domain, via: null, reason }, it.ttl || BAD_TTL);
-    } else {
-      const dest = it.chain[it.chain.length - 1];
-      clean.push({
-        url: it.url, dest, unresolved: it.unresolved, google: !!gsb, urlhaus: uhOk, days, ageOk,
-        longEstablished: OLD_DOMAINS.has(registrable(hostOf(dest))),
-      });
+
+    let uhOk = !!uhKey;
+    const uhFailed = () => { uhOk = false; it.missed = true; };
+    if (uhKey) {
+      for (const u of it.chain) {
+        await trace('asking URLhaus about the link');
+        const link = await askOnce(ctx, `uh:${badKey(u)}`, async () => {
+          const r = await urlhaus('url', 'url', u, uhKey);
+          return r && { hit: r.query_status === 'ok' };
+        }, uhFailed);
+        if (link?.hit) { await foundBad(it, u, 'a known malware link (URLhaus)'); continue next; }
+        const h = hostOf(u);
+        const d = registrable(h);
+        if (!h || (d && (OLD_DOMAINS.has(d) || FILE_HOSTS.has(d) || SHARED_HOSTS.has(d))) || SHORTENERS.has(d || h)) continue;
+        await trace('asking URLhaus about the site');
+        const site = await askOnce(ctx, `uhsite:${badKey(h)}`, async () => {
+          const r = await urlhaus('host', 'host', h, uhKey);
+          return r && { hit: r.query_status === 'ok' && (r.urls || []).some((x) => x.url_status === 'online') };
+        }, uhFailed);
+        if (site?.hit) { await foundBad(it, u, 'a site that is serving malware (URLhaus)'); continue next; }
+      }
     }
+
+    const dest = it.chain[it.chain.length - 1];
+    clean.push({
+      url: it.url, dest, unresolved: it.unresolved, google: !!gsb, urlhaus: uhOk, days, ageOk,
+      longEstablished: OLD_DOMAINS.has(registrable(hostOf(dest))), missed: it.missed || !ageOk,
+    });
   }
   await trace('finished the checks');
   return { bad, clean };

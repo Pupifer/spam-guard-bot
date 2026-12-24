@@ -8,6 +8,15 @@ const chatMember = await H('handlers/chat_member.js'), myChatMember = await H('h
 const joinReq = await H('handlers/chat_join_request.js'), cbq = await H('handlers/callback_query.js');
 const sweep = await H('tasks/sweep.js');
 
+// Run the queued retries of link and email checks until none are left. A try that hangs is left behind.
+const recheck = await H('tasks/recheck.js');
+const orHung = (p, ms = 60) => Promise.race([p.then(() => 'done'), new Promise((r) => setTimeout(() => r('hung'), ms))]);
+async function drain() {
+  let n = 0, e;
+  while ((e = M.enqueued.find((x) => x.name === 'recheck'))) { M.enqueued.splice(M.enqueued.indexOf(e), 1); await orHung(recheck(JSON.parse(JSON.stringify(e.input)), {})); n++; }
+  return n;
+}
+
 let ok = 0, bad = 0;
 const check = (n, c, x) => { if (c) { ok++; console.log('  ✓', n); } else { bad++; console.log('  ✗', n, x === undefined ? '' : JSON.stringify(x).slice(0, 400)); } };
 const reset = () => { M.calls.length = 0; M.enqueued.length = 0; };
@@ -465,7 +474,7 @@ console.log('Emails by DM');
   let mode = 'ok';
   M.fetchRoutes.unshift([/stopforumspam/, (u) => mode === 'down' ? { status: 503, body: 'x' } : mode === 'odd' ? { body: { success: 1 } } : { body: { success: 1, emailhash: listed[/emailhash=(\w+)/.exec(u)[1]] || { appears: 0, frequency: 0 } } }]);
   const em = (a, chat = DM(333), text = 'who is ' + a) => msg(user(333), chat, text, { entities: [{ type: 'email', offset: text.indexOf(a), length: a.length }] });
-  const ask = async (m) => { reset(); await cache.delete('dmlinks:333'); await message(m); return lastText(333); };
+  const ask = async (m) => { reset(); await cache.delete('dmlinks:333'); await message(m); await drain(); return lastText(333); };
   let t = await ask(em('spammer@gmail.com'));
   check('listed address: bad, with count and date', t.includes('Looks bad') && t.includes('12 times') && t.includes('2026-11-02'), t);
   listed[md5('spam@slow.example')] = { appears: 1, frequency: 18, confidence: '80.00' };
@@ -528,57 +537,103 @@ console.log('Emails by DM');
   M.fetchRoutes.shift();
 }
 
-console.log('A service that never answers');
+console.log('Services that stall or fail');
 {
-  const recheck = await H('tasks/recheck.js');
-  const realNow = Date.now; let skew = 0; Date.now = () => realNow() + skew;
   const U = (from, chat, url) => msg(user(from), chat, url, { entities: [{ type: 'url', offset: 0, length: url.length }] });
-  const orHung = (p) => Promise.race([p.then(() => 'done'), new Promise((r) => setTimeout(() => r('hung'), 150))]);
-  const job = () => JSON.parse(JSON.stringify(M.enqueued.find((e) => e.name === 'recheck')));
-  const clear = async () => { for (const k of ['google', 'urlhaus', 'rdap', 'stopforumspam']) await cache.delete('slow:' + k); await cache.delete('dmlinks:333'); };
-  const stuck = [/urlhaus-api/, () => new Promise(() => {})];
-  await clear(); M.fetchRoutes.unshift(stuck);
-  reset(); let r = await orHung(message(U(333, DM(333), 'https://oldsite.com/h')));
-  const j = job();
-  check('DM: first try hangs, a second is queued', r === 'hung' && sends(333).length === 0 && j.opts.delay === 12);
-  check('...without the message text', !JSON.stringify(j.input.job.message).includes('oldsite'));
-  skew = 12000; reset(); r = await orHung(recheck(j.input, {}));
-  check('DM: second try answers, and says URLhaus was not checked', r === 'done' && lastText(333).includes("Can't tell for sure") && lastText(333).includes('URLhaus'), lastText(333));
-  { const ageStuck = [/rdap/, () => new Promise(() => {})]; await clear(); M.fetchRoutes.shift(); M.fetchRoutes.unshift(ageStuck);
-    reset(); r = await orHung(message(U(333, DM(333), 'https://never-seen.com/a'))); const j2 = job();
-    check('.com goes straight to its registry', calls('FETCH').some((c) => c.params.url === 'https://rdap.verisign.com/com/v1/domain/never-seen.com') && !calls('FETCH').some((c) => /rdap\.org/.test(c.params.url)));
-    skew = 24000; reset(); await orHung(recheck(j2.input, {}));
-    check('domain age stuck: answered, but not called safe', r === 'hung' && lastText(333).includes("Can't tell for sure") && lastText(333).includes('look up how old the domain is') && !lastText(333).includes('Looks safe'), lastText(333));
-    M.fetchRoutes.shift(); M.fetchRoutes.unshift([/rdap/, () => ({ status: 404, body: '' })]); await clear();
-    t404: { reset(); await message(U(333, DM(333), 'https://nodate.zz/a')); check('no published date: still allowed to look safe', lastText(333).includes('Looks safe') && lastText(333).includes("doesn't publish"), lastText(333)); }
-    M.fetchRoutes.shift(); await clear(); M.fetchRoutes.unshift(stuck); await cache.set('slow:urlhaus', Date.now() - 7000, { ttl: 60 }); }
-  reset(); r = await orHung(message(U(333, DM(333), 'https://oldsite.com/h2')));
-  check('next DM skips it and is answered at once', r === 'done' && lastText(333).includes('oldsite[.]com'), lastText(333));
-  reset(); r = await orHung(message(U(44444444, GROUP, 'https://brandnew.xyz/hh')));
-  check('group: new domain still caught while URLhaus is stuck', r === 'done' && calls('deleteMessage').length === 1);
-  reset(); r = await orHung(message(msg(user(111), DM(111), '/test oldsite.com')));
-  check('/test gets past it and says why', r === 'done' && lastText(111).includes("didn't answer last time"), lastText(111));
-  M.fetchRoutes.shift(); skew = 24000 + 61000; reset(); await message(U(333, DM(333), 'https://oldsite.com/h3'));
-  check('a minute later the service is tried again', calls('FETCH').some((c) => /urlhaus/.test(c.params.url)) && lastText(333).includes('Looks safe'), lastText(333));
-  M.fetchRoutes.unshift(stuck);
-  await clear(); skew = 0; const g = 'https://fresh-hang.xyz/a';
-  M.fetchRoutes.unshift([/rdap\.org\/domain\/fresh-hang/, () => ({ body: { events: [{ eventAction: 'registration', eventDate: new Date(realNow() - 86400000 * 3).toISOString() }] } })]);
-  reset(); r = await orHung(message(U(44444444, GROUP, g))); const gj = job();
-  skew = 12000; reset(); await orHung(recheck(gj.input, {}));
-  check('group: cut-off check is redone, bad link removed', r === 'hung' && calls('deleteMessage').length === 1 && lastText(GROUP.id).includes('registered 3 days ago'), lastText(GROUP.id));
-  M.fetchRoutes.shift(); M.fetchRoutes.shift(); await clear(); skew = 0;
-  reset(); await message(U(333, DM(333), 'https://oldsite.com/ok')); const okJob = job();
-  reset(); await recheck(okJob.input, {});
-  check('finished check: the second try does nothing', M.calls.length === 0);
-  Date.now = realNow; await clear();
+  const never = () => new Promise(() => {});
+  const go = async (m) => { reset(); await cache.delete('dmlinks:333'); const r = await orHung(message(m)); const tries = await drain(); return { r, tries }; };
+  const asks = (re) => calls('FETCH').filter((c) => re.test(c.params.url)).length;
+
+  M.fetchRoutes.unshift([/urlhaus-api/, never]);
+  let r = await go(U(333, DM(333), 'https://oldsite.com/h'));
+  check('URLhaus stuck: 3 retries, then an honest answer', r.r === 'hung' && r.tries === 4 && lastText(333).includes("Can't tell for sure") && lastText(333).includes('URLhaus'), [r, lastText(333)]);
+  check('...one "still trying" note and one answer', sends(333).length === 2 && sends(333)[0].params.text.includes('slow to answer'));
+  check('...Google asked once, not on every try', asks(/safebrowsing/) === 1 && asks(/urlhaus-api/) === 4, [asks(/safebrowsing/), asks(/urlhaus-api/)]);
+  r = await go(U(44444444, GROUP, 'https://brandnew.xyz/hh'));
+  check('group: a new domain is caught before URLhaus is even asked', r.r === 'done' && calls('deleteMessage').length === 1);
+  r = await go(U(44444444, GROUP, 'https://oldsite.com/quiet'));
+  check('group: clean but unfinished: silent, even after the last try', r.tries === 4 && sends().length === 0);
+  M.fetchRoutes.shift();
+
+  let left = 2; M.fetchRoutes.unshift([/urlhaus-api.*\/url\//, (u, init) => left-- > 0 ? never() : ({ body: { query_status: init.body.o.url.includes('sneaky') ? 'ok' : 'no_results' } })]);
+  r = await go(U(44444444, GROUP, 'https://sneaky.oldsite.com/late'));
+  check('group: URLhaus answers on the 3rd try: bad link still removed', calls('deleteMessage').length === 1 && lastText(GROUP.id).includes('URLhaus'), lastText(GROUP.id));
+  left = 1; r = await go(U(333, DM(333), 'https://oldsite.com/second'));
+  check('DM: URLhaus answers on the 2nd try: a full answer', r.tries >= 1 && lastText(333).includes('Looks safe') && sends(333).length === 2, lastText(333));
+  M.fetchRoutes.shift();
+
+  let fail = 1; M.fetchRoutes.unshift([/safebrowsing/, () => fail-- > 0 ? { status: 503, body: 'x' } : { body: {} }]);
+  r = await go(U(333, DM(333), 'https://oldsite.com/quick'));
+  check('a quick failure is retried too', lastText(333).includes('Looks safe'), lastText(333));
+  M.fetchRoutes.shift();
+
+  M.fetchRoutes.unshift([/rdap/, never]);
+  r = await go(U(333, DM(333), 'https://never-seen.com/a'));
+  check('.com goes straight to its registry', asks(/rdap\.verisign\.com\/com\/v1\/domain\/never-seen\.com$/) === 4 && asks(/rdap\.org/) === 0);
+  check('domain age stuck: not called safe', lastText(333).includes("Can't tell for sure") && lastText(333).includes('look up how old the domain is'), lastText(333));
+  M.fetchRoutes.shift(); M.fetchRoutes.unshift([/rdap/, () => ({ status: 404, body: '' })]);
+  r = await go(U(333, DM(333), 'https://nodate.zz/a'));
+  check('no published date is not a failure', lastText(333).includes('Looks safe') && lastText(333).includes("doesn't publish") && sends(333).length === 1, lastText(333));
+  M.fetchRoutes.shift();
+  r = await go(U(333, DM(333), 'https://oldsite.com/ok'));
+  check('all fine: answered at once, the queued retry does nothing', r.r === 'done' && sends(333).length === 1);
+  reset(); await message(U(333, DM(333), 'https://oldsite.com/slim'));
+  check('the queue holds no message text', !JSON.stringify(M.enqueued.find((e) => e.name === 'recheck').input.job.message).includes('oldsite'));
+}
+
+console.log('Files, by DM');
+{
+  M.fetchRoutes.unshift([/bit\.ly\/afile/, () => ({ url: 'https://www.dropbox.com/scl/fi/abc/photos?dl=0', body: '' })]);
+  const say = async (url) => { reset(); await cache.delete('dmlinks:333'); await message(msg(user(333), DM(333), url, { entities: [{ type: 'url', offset: 0, length: url.length }] })); await drain(); return lastText(333); };
+  let t = await say('https://bit.ly/afile');
+  check('short link to Dropbox: says where it goes, and that the file is unchecked', t.includes('goes to <code>www[.]dropbox[.]com') && t.includes('file not checked') && t.includes('file-sharing site') && !t.includes('Looks safe'), t);
+  M.fetchRoutes.shift();
+  check('Google Drive counts', (await say('https://drive.google.com/file/d/1/view')).includes('file-sharing site'));
+  check('...a Google search does not', (await say('https://www.google.com/search?q=a.zip')).includes('Looks safe'));
+  check('direct download on any site', (await say('https://oldsite.com/setup.EXE?x=1')).includes('straight to a file'));
+  check('a .com domain is not a ".com file"', (await say('https://oldsite.com')).includes('Looks safe'));
+}
+
+console.log('Local URLhaus list');
+{
+  const haus = await H('tasks/hauslist.js');
+  const row = (i, u) => `"${i}","2026-12-23 10:00:00","${u}","online","2026-12-23 10:00:00","malware_download","elf,Mozi","https://urlhaus.abuse.ch/url/${i}/","someone"`;
+  const lines = ['# id,dateadded,url,... https://urlhaus.abuse.ch/api/']; for (let i = 0; i < 5000; i++) lines.push(row(i, `http://10.0.${i >> 8}.${i & 255}:8080/bin.sh`));
+  lines.push(row(5001, 'https://Listed.oldsite.com/pay/load.exe'), row(5002, 'https://www.dropbox.com/scl/evil.zip'));
+  let body = lines.join('\r\n'), status = 200;
+  M.fetchRoutes.unshift([/urlhaus-api\.abuse\.ch\/v2\/files\/exports\/K2\/recent\.csv$/, () => ({ status, body })]);
+  const U = (from, chat, url) => msg(user(from), chat, url, { entities: [{ type: 'url', offset: 0, length: url.length }] });
+  await cache.delete('uhl:asked'); reset(); await message(U(44444444, GROUP, 'https://oldsite.com/nolist'));
+  check('no copy yet: one is requested', M.enqueued.some((e) => e.name === 'hauslist'));
+  reset(); await haus({}, {});
+  check('downloaded and counted', (await cache.get('uhl:meta'))?.count === 5002, await cache.get('uhl:meta'));
+  check('pieces fit the 64 KB limit, and hold no links', [...cache._m].filter(([k]) => /^uhl:\d+$/.test(k)).every(([, v]) => JSON.stringify(v.val).length < 65536 && !JSON.stringify(v.val).includes('http')));
+  reset(); await message(U(44444444, GROUP, 'http://listed.oldsite.com/pay/load.exe/#x'));
+  check('listed link: removed without asking URLhaus', calls('deleteMessage').length === 1 && !calls('FETCH').some((c) => /urlhaus/.test(c.params.url)) && lastText(GROUP.id).includes('URLhaus'), lastText(GROUP.id));
+  reset(); await message(U(44444444, GROUP, 'https://listed.oldsite.com/PAY/load.exe'));
+  check('not on the list: URLhaus asked live', calls('FETCH').some((c) => /urlhaus-api.*\/url\//.test(c.params.url)) && calls('deleteMessage').length === 0);
+  M.fetchRoutes.unshift([/urlhaus-api.*\/host\//, () => ({ body: { query_status: 'ok', urls: [{ url_status: 'online' }] } })]);
+  reset(); await message(U(44444444, GROUP, 'https://www.dropbox.com/scl/holiday-photos.zip'));
+  check("file-sharing site: not blamed for someone else's upload", calls('deleteMessage').length === 0);
+  M.fetchRoutes.shift();
+  reset(); await haus({}, {}); check('fresh copy: not downloaded again', calls('FETCH').length === 0);
+  await cache.set('uhl:meta', { at: Date.now() - 4 * 3600000, count: 5002 });
+  status = 500; reset(); await haus({}, {});
+  check('download fails: the old copy stays', calls('FETCH').length === 1 && (await cache.get('uhl:meta')).count === 5002);
+  status = 200; body = 'oops'; await haus({}, {});
+  check('broken download ignored', (await cache.get('uhl:meta')).count === 5002);
+  const warn = console.warn; let logged = ''; console.warn = (...a) => { logged += a.join(' '); };
+  M.fetchRoutes.unshift([/exports/, () => { throw new Error('fetch failed: https://x/exports/K2/recent.csv'); }]);
+  await haus({}, {}); console.warn = warn; M.fetchRoutes.shift();
+  check('the key never reaches the log', logged.includes('***') && !logged.includes('K2'), logged);
+  M.fetchRoutes.shift();
 }
 
 console.log('/test');
 {
   const shown = () => lastText(111);
-  const recheck = await H('tasks/recheck.js');
   reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));
-  check('all checks, the full check and the reply reported', (shown().match(/✅/g) || []).length === 6 && sends(111).some((c) => c.params.text.includes('Looks safe')), shown());
+  check('all checks, the full check and the reply reported', (shown().match(/✅/g) || []).length === 7 && sends(111).some((c) => c.params.text.includes('Looks safe')), shown());
   check('three messages in all, no edits', sends(111).length === 3 && calls('editMessageText').length === 0);
   M.fetchRoutes.unshift([/rdap/, () => ({ status: 429, body: 'x' })]);
   reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));

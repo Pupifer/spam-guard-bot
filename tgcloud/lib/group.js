@@ -3,7 +3,7 @@ import { api } from 'sdk';
 import { esc, mention, defang, reply, send, isAdminOf, botIsAdmin, me } from './util.js';
 import { checkUser, kick, announceRemoval, announceCantRemove } from './lists.js';
 import { extractUrls, checkLinks } from './links.js';
-import { withRetry, slimMessage } from './patience.js';
+import { withRetry, slimMessage, isLast } from './patience.js';
 import { extractEmails, emailVerdict } from './emails.js';
 import { catchUpSweep } from './resweep.js';
 
@@ -72,12 +72,12 @@ async function chatId(message) {
   await reply(message, `This chat's ID is <code>${id}</code>`, extra);
 }
 
-// Returns true when it said or removed something.
-async function linkCheck(message, urls, claim) {
-  if (!urls.length) return;
-  const bad = await checkLinks(urls);
-  if (!bad.length) return;
-  if (!(await claim())) return true;
+// Returns 'acted' when it said or removed something, 'missed' when a check couldn't be done.
+async function linkCheck(message, urls, claim, ctx) {
+  if (!urls.length) return '';
+  const { bad, missed } = await checkLinks(urls, ctx);
+  if (!bad.length) return missed ? 'missed' : '';
+  if (!(await claim())) return 'acted';
   const who = message.from ? mention(message.from) : esc(message.sender_chat?.title || 'someone');
 
   // Admins (including anonymous ones, who post as the group) get a warning, never a removal.
@@ -85,7 +85,7 @@ async function linkCheck(message, urls, claim) {
   if (anonymous || (message.from && (await isAdminOf(message.chat.id, message.from.id)))) {
     await reply(message, `⚠️ Careful: ${anonymous ? 'an admin' : who} posted a link to <code>${esc(defang(bad[0].domain))}</code>, which is ${esc(bad[0].reason)}. ` +
       `I left it up because an admin posted it. If that wasn't on purpose, please delete it and check that the account hasn't been hacked.`);
-    return true;
+    return 'acted';
   }
   try {
     await api.deleteMessage({ chat_id: message.chat.id, message_id: message.message_id });
@@ -93,26 +93,29 @@ async function linkCheck(message, urls, claim) {
     console.warn('delete failed', e.description || e.message);
     await reply(message, `⚠️ Careful: ${who} posted a link to <code>${esc(defang(bad[0].domain))}</code>, which is ${esc(bad[0].reason)}. ` +
       `Don't open it. An admin should delete this message.\n<i>Give me "Delete messages" and I'll remove links like this myself.</i>`);
-    return true;
+    return 'acted';
   }
   const b = bad[0];
   const where = b.via
     ? `a <code>${esc(defang(b.via))}</code> short link to <code>${esc(defang(b.domain))}</code>`
     : `<code>${esc(defang(b.domain))}</code>`;
   await send(message.chat.id, `🧹 Removed a link from ${who}: ${where} is ${esc(b.reason)}.`, { disable_notification: true });
-  return true;
+  return 'acted';
 }
 
 // Email addresses in a group: a warning when one looks bad, and silence otherwise. Only a
 // heavily reported address (EMAIL_DELETE_REPORTS) gets the message removed, and never an admin's.
-async function emailCheck(message, emails, claim) {
+async function emailCheck(message, emails, claim, ctx) {
   const found = [];
+  let missed = false;
   for (const address of emails) {
-    const v = await emailVerdict(address);
+    const v = await emailVerdict(address, ctx);
+    if (v.missed) missed = true;
     if (v.warn) found.push(v);
   }
   const hit = found.find((v) => v.remove) || found[0];
-  if (!hit || !(await claim())) return;
+  if (!hit) return missed ? 'missed' : '';
+  if (!(await claim())) return 'acted';
 
   const byAdmin = message.sender_chat?.id === message.chat.id || (message.from && (await isAdminOf(message.chat.id, message.from.id)));
   let left = 'I left the message up.';
@@ -122,7 +125,7 @@ async function emailCheck(message, emails, claim) {
       await api.deleteMessage({ chat_id: message.chat.id, message_id: message.message_id });
       const who = message.from ? mention(message.from) : esc(message.sender_chat?.title || 'someone');
       await send(message.chat.id, `🧹 Removed a message from ${who}: ${hit.warn.replace(/^it's/, 'the email address in it has')}.`, { disable_notification: true });
-      return;
+      return 'acted';
     } catch (e) {
       console.warn('delete failed', e.description || e.message);
       left = 'An admin should delete this message.';
@@ -130,11 +133,16 @@ async function emailCheck(message, emails, claim) {
   }
   await reply(message, `⚠️ Careful with the email address in this message: ${hit.warn}. ` +
     `${left} Check before you reply to it, pay or share anything.`);
+  return 'acted';
 }
 
 // The links and email addresses in one group message.
-export async function checkContent({ message, urls, emails }, claim) {
-  if (!(await linkCheck(message, urls, claim))) await emailCheck(message, emails, claim);
+// Returns false to try again when nothing bad was found but something couldn't be checked.
+export async function checkContent({ message, urls, emails }, claim, ctx) {
+  const links = await linkCheck(message, urls, claim, ctx);
+  if (links === 'acted') return true;
+  const mails = await emailCheck(message, emails, claim, ctx);
+  return mails === 'acted' || isLast(ctx) || (links !== 'missed' && mails !== 'missed');
 }
 
 export async function handleGroupMessage(message, { edited = false } = {}) {
