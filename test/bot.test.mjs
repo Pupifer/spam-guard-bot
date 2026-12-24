@@ -459,7 +459,7 @@ console.log('Emails by DM');
   const inputs = ['', 'abc', 'a@b.co', 'x'.repeat(55), 'x'.repeat(56), 'x'.repeat(64), 'x'.repeat(130), 'jos\u00e9@ex.com'];
   check('md5 matches the standard', inputs.every((s) => md5(s) === createHash('md5').update(s).digest('hex')));
   const listed = { [md5('spammer@gmail.com')]: { appears: 1, frequency: 12, lastseen: '2026-11-02 10:00:00' }, [md5('once@gmail.com')]: { appears: 1, frequency: 1 }, [md5('nine@gmail.com')]: { appears: 1, frequency: 9, confidence: 99 }, [md5('ten@gmail.com')]: { appears: 1, frequency: 10, lastseen: '2026-12-23 18:56:37', confidence: '75.00' },
-    [md5('low@gmail.com')]: { appears: 1, frequency: 25, confidence: 74.9 }, [md5('noconf@gmail.com')]: { appears: 1, frequency: 25 } };
+    [md5('low@gmail.com')]: { appears: 1, frequency: 25, confidence: 74.9 }, [md5('noconf@gmail.com')]: { appears: 1, frequency: 25 }, [md5('sure@gmail.com')]: { appears: 1, frequency: 1504, confidence: 99.7 } };
   let mode = 'ok';
   M.fetchRoutes.unshift([/stopforumspam/, (u) => mode === 'down' ? { status: 503, body: 'x' } : mode === 'odd' ? { body: { success: 1 } } : { body: { success: 1, emailhash: listed[/emailhash=(\w+)/.exec(u)[1]] || { appears: 0, frequency: 0 } } }]);
   const em = (a, chat = DM(333), text = 'who is ' + a) => msg(user(333), chat, text, { entities: [{ type: 'email', offset: text.indexOf(a), length: a.length }] });
@@ -505,6 +505,7 @@ console.log('Emails by DM');
   t = await inGroupAsk(joe(em('noconf@gmail.com', GROUP)));
   check('group: no confidence given -> warning only', calls('deleteMessage').length === 0 && t.includes('25 times') && !t.includes('confident'), t);
   t = await ask(em('ten@gmail.com'));
+  check('99.7% is not rounded up to 100%', (await ask(em('sure@gmail.com'))).includes('99% confident'));
   check('DM: shows the confidence', t.includes('Looks bad') && t.includes("75% confident it's spam"), t);
   t = await inGroupAsk(adm(em('ten@gmail.com', GROUP)));
   check('group: 10 reports from an admin -> warning only', calls('deleteMessage').length === 0 && t.includes('because an admin posted it'), t);
@@ -529,7 +530,7 @@ console.log('/test');
 {
   const shown = () => calls('editMessageText').at(-1)?.params.text || '';
   reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));
-  check('all four checks reported', (shown().match(/✅/g) || []).length === 4 && shown().includes('Done.'), shown());
+  check('all checks, the full check and the reply reported', (shown().match(/✅/g) || []).length === 6 && lastText(111).includes('Looks safe') && shown().includes('Done.'), shown());
   M.fetchRoutes.unshift([/rdap/, () => ({ status: 429, body: 'x' })]);
   reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));
   check('a refusal shows its reason', shown().includes('❌ Domain age (RDAP): HTTP 429'), shown());
@@ -537,6 +538,13 @@ console.log('/test');
   reset(); await Promise.race([message(msg(user(111), DM(111), '/test oldsite.com')), new Promise((r) => setTimeout(r, 300))]);
   check('a hang leaves its step on screen', shown().includes('⏳ URLhaus, site') && !shown().includes('Done.'), shown());
   M.fetchRoutes.shift();
+  { const real = cache.get; cache.get = async (k) => { if (String(k).startsWith('bad:')) throw new Error('cache says no'); return real(k); };
+    reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));
+    check('an error in the full check is shown', shown().includes('❌ Full link check: Error: cache says no'), shown());
+    reset(); await cache.delete('dmlinks:333');
+    await message(msg(user(333), DM(333), 'https://oldsite.com/x', { entities: [{ type: 'url', offset: 0, length: 21 }] }));
+    check('DM error: the person still gets an answer', lastText(333).includes('Something went wrong') && lastText(333).includes('cache says no'), lastText(333));
+    cache.get = real; }
   reset(); await message(msg(user(333), DM(333), '/test oldsite.com'));
   check('not the owner: no test', calls('FETCH').length === 0);
 }

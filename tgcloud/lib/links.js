@@ -144,10 +144,13 @@ export async function checkLinks(urls) {
 
 // The full result: `bad` as above, and `clean` for the rest, saying which checks really ran:
 // [{ url, dest, unresolved, google, urlhaus, days, longEstablished }]
-export async function inspectLinks(urls) {
+// `trace`, used by /test, is told each step before it starts.
+export async function inspectLinks(urls, trace = async () => {}) {
   if (!urls.length) return { bad: [], clean: [] };
+  await trace('reading the keys');
   const [gsbKey, uhKey] = await kv.getMany(['key:gsb', 'key:urlhaus']);
 
+  await trace('looking for known bad links');
   // Links already known to be bad are removed straight away.
   const bad = [];
   const clean = [];
@@ -181,6 +184,7 @@ export async function inspectLinks(urls) {
     await rememberBad([it.url], v, BAD_TTL);
   }
 
+  await trace('asking Google');
   const gsb = gsbKey && toCheck.length ? await safeBrowsing([...new Set(toCheck.flatMap((i) => i.chain))], gsbKey) : null;
 
   for (const it of toCheck) {
@@ -193,12 +197,14 @@ export async function inspectLinks(urls) {
     }
     if (!reason && uhKey) {
       for (const u of it.chain) {
+        await trace('asking URLhaus about the link');
         const r = await urlhaus('url', 'url', u, uhKey);
         if (!r) uhOk = false;
         if (r && r.query_status === 'ok') { reason = 'a known malware link (URLhaus)'; flaggedUrl = u; break; }
         const h = hostOf(u);
         const d = registrable(h);
         if (h && !(d && OLD_DOMAINS.has(d)) && !SHORTENERS.has(d || h)) {
+          await trace('asking URLhaus about the site');
           const hr = await urlhaus('host', 'host', h, uhKey);
           if (!hr) uhOk = false;
           if (hr && hr.query_status === 'ok' && (hr.urls || []).some((x) => x.url_status === 'online')) {
@@ -211,6 +217,7 @@ export async function inspectLinks(urls) {
       for (const u of it.chain) {
         const d = registrable(hostOf(u));
         if (!d || OLD_DOMAINS.has(d) || SHORTENERS.has(d)) continue;
+        await trace('looking up the domain age');
         days = await domainAgeDays(d);
         if (days != null && days < NEW_DOMAIN_DAYS) {
           reason = `a domain registered ${days} day${days === 1 ? '' : 's'} ago`; flaggedUrl = u;
@@ -233,5 +240,6 @@ export async function inspectLinks(urls) {
       });
     }
   }
+  await trace('finished the checks');
   return { bad, clean };
 }

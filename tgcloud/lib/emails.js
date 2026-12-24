@@ -70,7 +70,7 @@ export async function emailVerdict(address) {
   const reported = sfs?.listed ? `reported ${sfs.times === 1 ? 'once' : `${sfs.times} times`} to StopForumSpam, a public spam database${sfs.last ? ` (last on ${sfs.last})` : ''}` : '';
 
   // Sent as a number or as text, e.g. 99.7 or "80.00".
-  const sure = sfs?.listed && sfs.confidence ? `, which is ${Math.round(sfs.confidence)}% confident it's spam` : '';
+  const sure = sfs?.listed && sfs.confidence ? `, which is ${Math.floor(sfs.confidence)}% confident it's spam` : '';
 
   const bad = [];
   if (sfs?.listed && sfs.times >= EMAIL_BAD_REPORTS) bad.push(`it's been ${reported}${sure}`);

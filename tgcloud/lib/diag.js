@@ -3,7 +3,8 @@
 // stopped on stays on screen.
 import { api, kv } from 'sdk';
 import { esc, defang, reply } from './util.js';
-import { safeBrowsing, urlhaus, domainAgeDays, hostOf, registrable } from './links.js';
+import { safeBrowsing, urlhaus, domainAgeDays, hostOf, registrable, inspectLinks } from './links.js';
+import { checkDm } from './dmlinks.js';
 
 export async function testChecks(message, input) {
   const host = hostOf(input || '');
@@ -32,6 +33,16 @@ export async function testChecks(message, input) {
     const r = await run((m) => { why = m; });
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
     lines.push(r != null ? `✅ ${name}: answered (${secs}s)` : `❌ ${name}: ${esc(why || 'no answer')} (${secs}s)`);
+  }
+
+  // Then the real thing: all of them together, and the reply a person would get.
+  for (const [name, run] of [
+    ['Full link check', () => inspectLinks([url], (step) => show(`⏳ Full link check: ${step}…`))],
+    ['Reply to a DM', () => checkDm(message, [url], [])],
+  ]) {
+    await show(`⏳ ${name}…`);
+    try { await run(); lines.push(`✅ ${name}: worked`); }
+    catch (e) { lines.push(`❌ ${name}: ${esc(`${e.name}: ${e.description || e.message}`.slice(0, 300))}`); }
   }
   await show('Done. If this ever stops on a ⏳ line, that check is the one hanging.');
 }
