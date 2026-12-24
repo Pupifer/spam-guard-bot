@@ -44,7 +44,7 @@ export async function hello(chat, rights) {
     sees ? '• Type <b>@admin</b> to call the admins.' : '• Type /admin to call the admins.',
     ...(rights.admin ? [] : ["• Once I'm an admin, I'll also check whether anyone already here is on a spam list."]),
     '',
-    `I don't store anything about this chat or its members. <a href="${esc(LEARN_MORE_URL)}">Learn more</a>`,
+    `I don't keep member lists or messages, and setup info is deleted after 1 day. <a href="${esc(LEARN_MORE_URL)}">Learn more</a>`,
   ];
   const extra = {};
   if (!acts) {

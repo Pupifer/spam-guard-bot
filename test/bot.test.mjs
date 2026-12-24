@@ -75,7 +75,7 @@ check('keys saved, messages deleted', (await kv.get('key:gsb')) === 'K1' && (awa
 console.log('Added to a group as a plain member by admin 111 (DM open, privacy mode on)');
 reset(); await myChatMember(botUpdate(user(111), { status: 'left' }, { status: 'member' }));
 const helloT = lastText(GROUP.id);
-check('hello posted in group', helloT.includes("Hi, I'm <b>Spam Guard</b>") && helloT.includes('Learn more') && helloT.includes("don't store anything"));
+check('hello posted in group', helloT.includes("Hi, I'm <b>Spam Guard</b>") && helloT.includes('Learn more') && helloT.includes("don't keep member lists or messages") && helloT.includes('deleted after 1 day'));
 check('hello describes warn mode', helloT.includes("If someone's listed, I'll warn the chat") && helloT.includes('work fine as a regular member'), helloT);
 check('hello: privacy on + not admin -> says link checks are off, /admin', helloT.includes("can't see messages here yet") && helloT.includes('/admin'), helloT);
 check('hello has optional upgrade button', JSON.stringify(sends(GROUP.id).at(-1).params.reply_markup).includes('Let me remove things') && JSON.stringify(sends(GROUP.id).at(-1).params.reply_markup).includes('start=setup_-100123'));
