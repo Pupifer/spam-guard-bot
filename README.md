@@ -158,7 +158,7 @@ To deploy changes later, run `git pull` and then `npm run deploy` in that folder
 /status                      # check both keys are set
 ```
 
-The bot deletes each `/setkey` message after saving the key. The keys are stored in the bot's own storage on Telegram, not in this repo. `/check <user id>` checks someone against the spam lists.
+The bot deletes each `/setkey` message after saving the key. The keys are stored in the bot's own storage on Telegram, not in this repo. `/check <user id>` checks someone against the spam lists. `/test <domain>` runs each link check and shows which ones answer.
 
 ### 5. Add it to a group
 
@@ -181,7 +181,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 157 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 162 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 
@@ -189,7 +189,7 @@ This runs 157 scenarios against a stand-in for the platform (`test/mock-sdk`), w
 tgcloud/
   handlers/   message, edited_message, chat_member (joins), chat_join_request,
               my_chat_member (bot added / rights changed), callback_query (buttons)
-  lib/        config, lists (spam lists), links (link checks), dmlinks (checks by DM), emails, md5, group (joins, @admin, links),
+  lib/        config, lists (spam lists), links (link checks), dmlinks (checks by DM), emails, md5, diag (/test), group (joins, @admin, links),
               setup (hello + checklist), sweep (one-time scam sweep), commands (DM), util
   tasks/      sweep (one batch of the scam sweep)
   schema.js   empty on purpose: no database

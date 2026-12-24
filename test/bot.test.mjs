@@ -466,6 +466,11 @@ console.log('Emails by DM');
   const ask = async (m) => { reset(); await cache.delete('dmlinks:333'); await message(m); return lastText(333); };
   let t = await ask(em('spammer@gmail.com'));
   check('listed address: bad, with count and date', t.includes('Looks bad') && t.includes('12 times') && t.includes('2026-11-02'), t);
+  listed[md5('spam@slow.example')] = { appears: 1, frequency: 18, confidence: '80.00' };
+  M.fetchRoutes.unshift([/rdap\.org\/domain\/slow|urlhaus/, () => new Promise(() => {})]);
+  t = await Promise.race([ask(em('spam@slow.example')), new Promise((r) => setTimeout(() => r('HUNG'), 500))]);
+  M.fetchRoutes.shift();
+  check('reported address: answered even if a domain check hangs', t.includes('Looks bad') && t.includes('18 times'), t);
   t = await ask(em('once@gmail.com'));
   check('one report: be careful', t.includes('Be careful') && t.includes('reported once to StopForumSpam, a public spam database'), t);
   t = await ask(em('Pat@Gmail.com'));
@@ -518,6 +523,22 @@ console.log('Emails by DM');
     reset(); await message(msg(user(44444444), GROUP, text, { entities: [{ type: 'url', offset: 2, length: 25 }, { type: 'email', offset: 28, length: 17 }] }));
     check('group: bad link and bad email -> one notice', calls('deleteMessage').length === 1 && sends(GROUP.id).length === 1, sends(GROUP.id).map((c) => c.params.text)); }
   M.fetchRoutes.shift();
+}
+
+console.log('/test');
+{
+  const shown = () => calls('editMessageText').at(-1)?.params.text || '';
+  reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));
+  check('all four checks reported', (shown().match(/✅/g) || []).length === 4 && shown().includes('Done.'), shown());
+  M.fetchRoutes.unshift([/rdap/, () => ({ status: 429, body: 'x' })]);
+  reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));
+  check('a refusal shows its reason', shown().includes('❌ Domain age (RDAP): HTTP 429'), shown());
+  M.fetchRoutes.shift(); M.fetchRoutes.unshift([/urlhaus-api.*host/, () => new Promise(() => {})]);
+  reset(); await Promise.race([message(msg(user(111), DM(111), '/test oldsite.com')), new Promise((r) => setTimeout(r, 300))]);
+  check('a hang leaves its step on screen', shown().includes('⏳ URLhaus, site') && !shown().includes('Done.'), shown());
+  M.fetchRoutes.shift();
+  reset(); await message(msg(user(333), DM(333), '/test oldsite.com'));
+  check('not the owner: no test', calls('FETCH').length === 0);
 }
 
 console.log('Public DM help');

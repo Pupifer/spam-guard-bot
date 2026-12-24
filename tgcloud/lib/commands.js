@@ -7,6 +7,7 @@ import { OWNER_ID } from './config.js';
 import { rightsOf, sendChecklist, startSweep } from './setup.js';
 import { checkUser } from './lists.js';
 import { dmUrls, checkDm } from './dmlinks.js';
+import { testChecks } from './diag.js';
 import { extractEmails } from './emails.js';
 
 const OWNER_HELP =
@@ -14,6 +15,7 @@ const OWNER_HELP =
   '/setkey gsb &lt;key&gt; — Google Safe Browsing API key\n' +
   '/setkey urlhaus &lt;key&gt; — URLhaus Auth-Key\n' +
   '/status — whether the keys are set\n' +
+  '/test &lt;domain&gt; — see whether each link check is working\n' +
   '/check &lt;user id&gt; — check someone against the spam lists\n\n' +
   '/chats — pick a group I\'m in and run a scam sweep\n' +
   'Send or forward me any link or email address and I\'ll check it.';
@@ -126,6 +128,8 @@ export async function privateMessage(message) {
     await reply(message,
       `Google Safe Browsing key: ${gsb ? '✅ set' : '⬜️ not set'}\nURLhaus key: ${uh ? '✅ set' : '⬜️ not set'}\n` +
       `Spam lists: ${LISTS.map((l) => esc(l.name)).join(', ')} (change them in lib/config.js)`);
+  } else if (c.cmd === 'test') {
+    await testChecks(message, c.args[0]);
   } else if (c.cmd === 'check') {
     const id = /^\d{5,15}$/.test(c.args[0] || '') ? Number(c.args[0]) : null;
     if (!id) { await reply(message, 'Usage: /check &lt;user id&gt;'); return; }

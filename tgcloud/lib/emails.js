@@ -57,10 +57,14 @@ function age(days) {
 export async function emailVerdict(address) {
   const domain = address.split('@').pop();
   const free = FREE_EMAIL.has(domain) || FREE_EMAIL.has(registrable(domain));
-  const [sfs, site] = await Promise.all([
-    stopForumSpam(address),
-    free ? null : inspectLinks([`http://${domain}/`]),
-  ]);
+  const sfs = await stopForumSpam(address);
+  // Reports alone settle it, so don't wait on the slower domain checks: one that hangs or fails
+  // would otherwise swallow the answer.
+  let site = null;
+  if (!free && !(sfs?.listed && sfs.times >= EMAIL_BAD_REPORTS)) {
+    try { site = await inspectLinks([`http://${domain}/`]); }
+    catch (e) { console.warn('domain check failed', e.message); }
+  }
   const shown = `<code>${esc(address.slice(0, 100))}</code>`;
   const dom = `<code>${esc(defang(domain.slice(0, 100)))}</code>`;
   const reported = sfs?.listed ? `reported ${sfs.times === 1 ? 'once' : `${sfs.times} times`} to StopForumSpam, a public spam database${sfs.last ? ` (last on ${sfs.last})` : ''}` : '';

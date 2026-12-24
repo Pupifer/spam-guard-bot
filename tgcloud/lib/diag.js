@@ -1,0 +1,37 @@
+// /test <domain> (owner only): run each outside check on its own and show how it went. The
+// message is updated before every step, so if the platform cuts the run off, the step it
+// stopped on stays on screen.
+import { api, kv } from 'sdk';
+import { esc, defang, reply } from './util.js';
+import { safeBrowsing, urlhaus, domainAgeDays, hostOf, registrable } from './links.js';
+
+export async function testChecks(message, input) {
+  const host = hostOf(input || '');
+  const domain = registrable(host);
+  if (!domain) { await reply(message, 'Usage: /test example.com'); return; }
+  const url = `http://${host}/`;
+  const [gsbKey, uhKey] = await kv.getMany(['key:gsb', 'key:urlhaus']);
+  const steps = [
+    ['Google Safe Browsing', gsbKey, (note) => safeBrowsing([url], gsbKey, note)],
+    ['URLhaus, link', uhKey, (note) => urlhaus('url', 'url', url, uhKey, note)],
+    ['URLhaus, site', uhKey, (note) => urlhaus('host', 'host', host, uhKey, note)],
+    ['Domain age (RDAP)', true, (note) => domainAgeDays(domain, note)],
+  ];
+  const head = `🔧 Testing the checks with <code>${esc(defang(host))}</code>`;
+  const lines = [];
+  const sent = await reply(message, head);
+  const show = (extra = '') => api.editMessageText({
+    chat_id: message.chat.id, message_id: sent.message_id, parse_mode: 'HTML', text: [head, '', ...lines, extra].join('\n').trim(),
+  }).catch(() => {});
+
+  for (const [name, ready, run] of steps) {
+    if (!ready) { lines.push(`⬜️ ${name}: no key set`); continue; }
+    await show(`⏳ ${name}…`);
+    const t0 = Date.now();
+    let why = '';
+    const r = await run((m) => { why = m; });
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    lines.push(r != null ? `✅ ${name}: answered (${secs}s)` : `❌ ${name}: ${esc(why || 'no answer')} (${secs}s)`);
+  }
+  await show('Done. If this ever stops on a ⏳ line, that check is the one hanging.');
+}

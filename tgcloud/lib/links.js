@@ -81,7 +81,8 @@ export async function unshorten(url) {
   return null;
 }
 
-async function safeBrowsing(urls, key) {
+// `note`, on this and the next two, is told why a check failed (used by /test).
+export async function safeBrowsing(urls, key, note) {
   try {
     const res = await fetch(`https://safebrowsing.googleapis.com/v4/threatMatches:find?key=${encodeURIComponent(key)}`, {
       method: 'POST',
@@ -95,38 +96,42 @@ async function safeBrowsing(urls, key) {
         },
       }),
     });
-    if (!res.ok) { console.warn('safe browsing HTTP', res.status); return null; }
+    if (!res.ok) { console.warn('safe browsing HTTP', res.status); note?.(`HTTP ${res.status}`); return null; }
     const hits = new Map();
     for (const m of (await res.json()).matches || []) hits.set(m.threat?.url, m.threatType);
     return hits;
   } catch (e) {
     console.warn('safe browsing failed', e.message);
+    note?.(e.message);
     return null;
   }
 }
 
-async function urlhaus(path, field, value, key) {
+export async function urlhaus(path, field, value, key, note) {
   try {
     const res = await fetch(`https://urlhaus-api.abuse.ch/v1/${path}/`, {
       method: 'POST', headers: { 'Auth-Key': key }, body: fetch.body.form({ [field]: value }),
     });
-    return res.ok ? await res.json() : null;
+    if (!res.ok) { note?.(`HTTP ${res.status}`); return null; }
+    return await res.json();
   } catch (e) {
     console.warn('urlhaus failed', e.message);
+    note?.(e.message);
     return null;
   }
 }
 
 // Days since the domain was registered, via RDAP. null when unknown.
-async function domainAgeDays(domain) {
+export async function domainAgeDays(domain, note) {
   try {
     const res = await fetch(`https://rdap.org/domain/${domain}`, { headers: { Accept: 'application/rdap+json' } });
-    if (!res.ok) return null;
+    if (!res.ok) { note?.(`HTTP ${res.status}`); return null; }
     const reg = ((await res.json()).events || []).find((e) => e.eventAction === 'registration');
     const t = reg ? Date.parse(reg.eventDate) : NaN;
     return Number.isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000);
   } catch (e) {
     console.warn('rdap failed', domain, e.message);
+    note?.(e.message);
     return null;
   }
 }
