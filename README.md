@@ -32,6 +32,12 @@ Each warning also says which permission would let the bot handle it itself.
   - Edited messages and links hidden behind text are checked too. Bad links from admins get a warning reply but are never deleted.
   - Links found to be bad are remembered for up to a week, shared across every chat, so a repost is handled without new lookups. Clean links aren't remembered: they're checked fresh each time.
 - **Checks links by DM.** Anyone can send or forward the bot a link and it replies with a verdict (looks safe, be careful, looks bad, or can't tell) and why. If a check couldn't run, it says so instead of calling the link safe. Up to 5 links per message and 10 messages a minute per person.
+- **Checks email addresses**, posted in groups or sent by DM. The address is looked up on [StopForumSpam](https://www.stopforumspam.com), and its domain gets the same checks as a link.
+  - It also warns when a domain seems to borrow a well-known name, e.g. `paypa1-support.com`.
+  - A clean result says "nothing found", never "safe".
+  - For Gmail, Outlook and other free providers, the domain says nothing, so it links to sites where people can look deeper themselves.
+  - In groups it only speaks up when an address looks bad, with a warning reply. At 10 or more StopForumSpam reports it deletes the message (if it has "Delete messages") and tells the chat why. Admins' messages are never deleted.
+  - One report is "be careful" by DM and silence in groups; two or more is "looks bad". The numbers are in `config.js`.
 - **`@admin`.** Typing `@admin` (or `/admin`) mentions every admin, so they all get a notification.
 - **`/chatid`.** Replies with the group's ID. If the bot is an admin there, it adds a button an admin can tap to run a scam sweep.
 - **`/chats` (in a DM).** Opens Telegram's own picker with the groups the bot is in. An admin picks one to run a scam sweep there. Telegram builds the list, so the bot doesn't store or see it. `/scamsweep` in a DM does the same.
@@ -69,7 +75,7 @@ No member lists, no messages and no per-chat settings. This is everything it kee
 | A copy of each downloaded spam list (public data) | `cache` | 4 hours |
 | The setup checklist DM's ID, with the group's ID and the admin it was sent to, so it can be edited in place | `cache` | 1 day, then deleted automatically |
 | A running sweep's step number, under a random ID (no chat) | `cache` | 1 hour |
-| How many link messages someone has DMed in the last minute | `cache` | 1 minute |
+| How many link or email messages someone has DMed in the last minute | `cache` | 1 minute |
 | **Until Dec 31, 2026 only:** IDs of groups already picked up by the catch-up sweep, so each is swept once | `kv` | Until Dec 31, 2026 |
 | The bot's own name and username | `cache` | 1 day |
 | Links found to be bad, by a hash of the URL only (no chat, no poster) | `cache` | Up to 7 days; a "new domain" result only until the domain turns 30 days old |
@@ -83,6 +89,7 @@ The bot runs on Telegram's servers, but its checks ask outside services:
 - **CAS:** the user ID of someone being checked.
 - **Google Safe Browsing and URLhaus:** the link being checked.
 - **RDAP (rdap.org):** the link's domain.
+- **StopForumSpam:** an MD5 hash of an email address being checked, not the address itself. Google, URLhaus and RDAP get only its domain.
 - **Link shorteners:** the short link, to see where it goes.
 
 Countersign's list is downloaded in full, so nobody's ID is sent there. No message text, names or chat details are sent to any of them.
@@ -174,7 +181,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 124 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 152 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 
@@ -182,7 +189,7 @@ This runs 124 scenarios against a stand-in for the platform (`test/mock-sdk`), w
 tgcloud/
   handlers/   message, edited_message, chat_member (joins), chat_join_request,
               my_chat_member (bot added / rights changed), callback_query (buttons)
-  lib/        config, lists (spam lists), links (link checks), dmlinks (links by DM), group (joins, @admin, links),
+  lib/        config, lists (spam lists), links (link checks), dmlinks (checks by DM), emails, md5, group (joins, @admin, links),
               setup (hello + checklist), sweep (one-time scam sweep), commands (DM), util
   tasks/      sweep (one batch of the scam sweep)
   schema.js   empty on purpose: no database

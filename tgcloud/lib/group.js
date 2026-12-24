@@ -3,6 +3,7 @@ import { api } from 'sdk';
 import { esc, mention, defang, reply, send, isAdminOf, botIsAdmin, me } from './util.js';
 import { checkUser, kick, announceRemoval, announceCantRemove } from './lists.js';
 import { extractUrls, checkLinks } from './links.js';
+import { extractEmails, emailVerdict } from './emails.js';
 import { catchUpSweep } from './resweep.js';
 
 // Someone joined. `by` is whoever added them (themselves, for a normal join).
@@ -70,6 +71,7 @@ async function chatId(message) {
   await reply(message, `This chat's ID is <code>${id}</code>`, extra);
 }
 
+// Returns true when it said or removed something.
 async function linkCheck(message) {
   if (message.is_automatic_forward) return;                                       // linked channel post
   const urls = extractUrls(message);
@@ -83,7 +85,7 @@ async function linkCheck(message) {
   if (anonymous || (message.from && (await isAdminOf(message.chat.id, message.from.id)))) {
     await reply(message, `⚠️ Careful: ${anonymous ? 'an admin' : who} posted a link to <code>${esc(defang(bad[0].domain))}</code>, which is ${esc(bad[0].reason)}. ` +
       `I left it up because an admin posted it. If that wasn't on purpose, please delete it and check that the account hasn't been hacked.`);
-    return;
+    return true;
   }
   try {
     await api.deleteMessage({ chat_id: message.chat.id, message_id: message.message_id });
@@ -91,13 +93,44 @@ async function linkCheck(message) {
     console.warn('delete failed', e.description || e.message);
     await reply(message, `⚠️ Careful: ${who} posted a link to <code>${esc(defang(bad[0].domain))}</code>, which is ${esc(bad[0].reason)}. ` +
       `Don't open it. An admin should delete this message.\n<i>Give me "Delete messages" and I'll remove links like this myself.</i>`);
-    return;
+    return true;
   }
   const b = bad[0];
   const where = b.via
     ? `a <code>${esc(defang(b.via))}</code> short link to <code>${esc(defang(b.domain))}</code>`
     : `<code>${esc(defang(b.domain))}</code>`;
   await send(message.chat.id, `🧹 Removed a link from ${who}: ${where} is ${esc(b.reason)}.`, { disable_notification: true });
+  return true;
+}
+
+// Email addresses in a group: a warning when one looks bad, and silence otherwise. Only a
+// heavily reported address (EMAIL_DELETE_REPORTS) gets the message removed, and never an admin's.
+async function emailCheck(message) {
+  if (message.is_automatic_forward) return;
+  const found = [];
+  for (const address of extractEmails(message).slice(0, 3)) {
+    const v = await emailVerdict(address);
+    if (v.warn) found.push(v);
+  }
+  const hit = found.find((v) => v.remove) || found[0];
+  if (!hit) return;
+
+  const byAdmin = message.sender_chat?.id === message.chat.id || (message.from && (await isAdminOf(message.chat.id, message.from.id)));
+  let left = 'I left the message up.';
+  if (hit.remove && byAdmin) left = 'I left the message up because an admin posted it.';
+  else if (hit.remove) {
+    try {
+      await api.deleteMessage({ chat_id: message.chat.id, message_id: message.message_id });
+      const who = message.from ? mention(message.from) : esc(message.sender_chat?.title || 'someone');
+      await send(message.chat.id, `🧹 Removed a message from ${who}: ${hit.warn.replace(/^it's/, 'the email address in it has')}.`, { disable_notification: true });
+      return;
+    } catch (e) {
+      console.warn('delete failed', e.description || e.message);
+      left = 'An admin should delete this message.';
+    }
+  }
+  await reply(message, `⚠️ Careful with the email address in this message: ${hit.warn}. ` +
+    `${left} Check before you reply to it, pay or share anything.`);
 }
 
 export async function handleGroupMessage(message, { edited = false } = {}) {
@@ -117,5 +150,5 @@ export async function handleGroupMessage(message, { edited = false } = {}) {
     if (m && (!m[1] || m[1].toLowerCase() === (await me()).username.toLowerCase())) return chatId(message);
     if (/^\/admins?(@\w+)?(\s|$)/i.test(text) || ADMIN_TAG.test(text)) await callAdmins(message);
   }
-  await linkCheck(message);
+  if (!(await linkCheck(message))) await emailCheck(message);
 }

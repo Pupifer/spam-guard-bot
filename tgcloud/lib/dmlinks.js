@@ -1,11 +1,13 @@
-// Link checks by DM: anyone can send or forward the bot a link and get a verdict with reasons.
+// Link and email checks by DM: anyone can send or forward the bot a link or address and get a verdict with reasons.
 // Nothing about the message is kept, apart from a one-minute counter that stops flooding.
 import { cache } from 'sdk';
-import { NEW_DOMAIN_DAYS } from './config.js';
+import { NEW_DOMAIN_DAYS, DEEPER_EMAIL_CHECKS } from './config.js';
 import { esc, defang, reply } from './util.js';
+import { emailVerdict } from './emails.js';
 import { extractUrls, inspectLinks, hostOf, registrable } from './links.js';
 
 const MAX_LINKS = 5;       // checked per message
+const MAX_EMAILS = 3;
 const PER_MINUTE = 10;     // messages per person
 
 // Links in the text or caption, hidden behind words, or on buttons of a forwarded message.
@@ -60,14 +62,24 @@ function cleanLine(c) {
   return `✅ <b>Looks safe:</b> ${name}\nWhy: ${esc(because)}.${tg}`;
 }
 
-export async function checkDmLinks(message, urls) {
+export async function checkDm(message, urls, emails) {
   if ((await cache.incr(`dmlinks:${message.from.id}`, 1, { ttl: 60 })) > PER_MINUTE) {
-    await reply(message, "That's a lot of links at once. Give me a minute, then send it again.");
+    await reply(message, "That's a lot at once. Give me a minute, then send it again.");
     return;
   }
   const { bad, clean } = await inspectLinks(urls.slice(0, MAX_LINKS));
-  const parts = [...bad.map(badLine), ...clean.map(cleanLine)];
+  const mails = [];
+  for (const a of emails.slice(0, MAX_EMAILS)) mails.push(await emailVerdict(a));
+  const parts = [...bad.map(badLine), ...clean.map(cleanLine), ...mails.map((m) => m.text)];
   if (urls.length > MAX_LINKS) parts.push(`I checked the first ${MAX_LINKS} of ${urls.length} links. Send the others separately.`);
+  if (emails.length > MAX_EMAILS) parts.push(`I checked the first ${MAX_EMAILS} of ${emails.length} email addresses. Send the others separately.`);
+  const extra = {};
+  if (mails.some((m) => m.deeper)) {
+    parts.push("🔎 <b>Want to dig deeper?</b> Paste the address into one of the sites below, or search the web for it in quotes. " +
+      "I only sent StopForumSpam a scrambled version, but those sites will see the real address.");
+    extra.reply_markup = { inline_keyboard: [DEEPER_EMAIL_CHECKS.map((d) => ({ text: d.name, url: d.url }))] };
+  }
+  if (mails.length) parts.push("<i>Few scam addresses are on any list, and a sender's address can be faked. Check through the company's own website before you pay or share anything.</i>");
   if (clean.length) parts.push('<i>No check catches everything, and brand-new scams may not be listed yet. Be wary of any page asking for a password, login code or payment.</i>');
-  await reply(message, parts.join('\n\n'));
+  await reply(message, parts.join('\n\n'), extra);
 }

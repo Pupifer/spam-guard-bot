@@ -448,6 +448,67 @@ console.log('Links by DM');
   check('flood limit', lastText(333).includes('Give me a minute') && calls('FETCH').length === 0);
 }
 
+console.log('Emails by DM');
+{
+  const { md5 } = await import(P + 'lib/md5.js'); const { imitates } = await import(P + 'lib/emails.js');
+  const { createHash } = await import('node:crypto');
+  const inputs = ['', 'abc', 'a@b.co', 'x'.repeat(55), 'x'.repeat(56), 'x'.repeat(64), 'x'.repeat(130), 'jos\u00e9@ex.com'];
+  check('md5 matches the standard', inputs.every((s) => md5(s) === createHash('md5').update(s).digest('hex')));
+  const listed = { [md5('spammer@gmail.com')]: { appears: 1, frequency: 12, lastseen: '2026-11-02 10:00:00' }, [md5('once@gmail.com')]: { appears: 1, frequency: 1 }, [md5('nine@gmail.com')]: { appears: 1, frequency: '9' }, [md5('ten@gmail.com')]: { appears: 1, frequency: '10' } };
+  let mode = 'ok';
+  M.fetchRoutes.unshift([/stopforumspam/, (u) => mode === 'down' ? { status: 503, body: 'x' } : mode === 'odd' ? { body: { success: 1 } } : { body: { success: 1, emailHash: listed[/emailhash=(\w+)/.exec(u)[1]] || { appears: 0, frequency: 0 } } }]);
+  const em = (a, chat = DM(333), text = 'who is ' + a) => msg(user(333), chat, text, { entities: [{ type: 'email', offset: text.indexOf(a), length: a.length }] });
+  const ask = async (m) => { reset(); await cache.delete('dmlinks:333'); await message(m); return lastText(333); };
+  let t = await ask(em('spammer@gmail.com'));
+  check('listed address: bad, with count and date', t.includes('Looks bad') && t.includes('12 times') && t.includes('2026-11-02'), t);
+  t = await ask(em('once@gmail.com'));
+  check('one report: be careful', t.includes('Be careful') && t.includes('reported once to StopForumSpam, a public spam database'), t);
+  t = await ask(em('Pat@Gmail.com'));
+  const kb = JSON.stringify(sends(333)[0].params.reply_markup || {});
+  check('free provider: nothing found, never "safe", deeper checks offered', t.includes('Nothing found') && !t.includes('Looks safe') && t.includes('dig deeper') && kb.includes('ipqualityscore.com') && kb.includes('cleantalk.org'), t);
+  check('...address not sent out or put in the buttons', !JSON.stringify(calls('FETCH')).toLowerCase().includes('pat') && !kb.includes('pat'), calls('FETCH').map((c) => c.params.url));
+  check('...free provider domain itself not looked up', calls('FETCH').length === 1);
+  t = await ask(em('boss@brandnew.xyz'));
+  check('new domain: bad', t.includes('Looks bad') && t.includes('a domain registered 5 days ago'), t);
+  t = await ask(em('hi@evil.example'));
+  check('flagged domain sent as the domain only', t.includes('Nothing found') || t.includes('Looks bad'));
+  check('...no address in any request', !JSON.stringify(calls('FETCH')).includes('hi@'));
+  t = await ask(em('billing@paypa1-support.com'));
+  check('imitation domain: be careful', t.includes('Be careful') && t.includes('paypal'), t);
+  check('imitation rules', imitates('arnazon.com') === 'amazon' && imitates('gmai1.com') === 'gmail' && !imitates('paypal.com') && !imitates('amazon.de') && !imitates('pineapple.com') && !imitates('oldsite.com'));
+  t = await ask(em('info@oldsite.com'));
+  check('clean business address: nothing found, domain age, no buttons', t.includes('Nothing found') && t.includes('years old') && !sends(333)[0].params.reply_markup && !t.includes('Looks safe'), t);
+  for (mode of ['down', 'odd']) { t = await ask(em('pat@gmail.com')); check(`StopForumSpam ${mode}: says it was not checked`, t.includes("couldn't check StopForumSpam") && !t.includes('Not listed'), t); }
+  mode = 'ok';
+  t = await ask(msg(user(333), DM(333), 'mail us', { entities: [{ type: 'text_link', offset: 0, length: 4, url: 'mailto:spammer@gmail.com?subject=x' }] }));
+  check('mailto link', t.includes('Looks bad'), t);
+  const inGroupAsk = async (m, h = message) => { reset(); await h(m); return lastText(GROUP.id); };
+  const adm = (m) => ({ ...m, from: user(222) });
+  const joe = (m) => ({ ...m, from: user(44444444) });
+  t = await inGroupAsk(joe(em('ten@gmail.com', GROUP)));
+  check('group: 10 reports -> removed, chat told why', calls('deleteMessage').length === 1 && sends(GROUP.id).length === 1 && t.includes('Removed a message') && t.includes('the email address in it has been reported 10 times'), t);
+  check('...without repeating the address', !t.includes('ten@'));
+  t = await inGroupAsk(joe(em('nine@gmail.com', GROUP)));
+  check('group: 9 reports -> warning reply, not removed', calls('deleteMessage').length === 0 && t.includes('Careful with the email address') && t.includes('9 times') && !!sends(GROUP.id)[0].params.reply_parameters, t);
+  t = await inGroupAsk(adm(em('ten@gmail.com', GROUP)));
+  check('group: 10 reports from an admin -> warning only', calls('deleteMessage').length === 0 && t.includes('because an admin posted it'), t);
+  t = await inGroupAsk({ ...em('ten@gmail.com', GROUP), from: { id: 1087968824, is_bot: true, first_name: 'Group' }, sender_chat: GROUP });
+  check('group: anonymous admin -> warning only', calls('deleteMessage').length === 0 && t.includes('because an admin posted it'), t);
+  M.apiImpl.deleteMessage = () => { const e = new Error('x'); e.code = 400; e.description = "Bad Request: message can't be deleted"; throw e; };
+  t = await inGroupAsk(joe(em('ten@gmail.com', GROUP)));
+  M.apiImpl.deleteMessage = undefined;
+  check('group: 10 reports, no delete right -> warning asks an admin', t.includes('An admin should delete'), t);
+  await inGroupAsk(joe(em('ten@gmail.com', GROUP)), edited);
+  check('group: edited in later -> removed too', calls('deleteMessage').length === 1);
+  check('group: imitation domain warned', (await inGroupAsk(em('billing@paypa1-support.com', GROUP))).includes('paypal'));
+  for (const a of ['pat@gmail.com', 'info@oldsite.com', 'once@gmail.com']) check(`group: ${a} -> silence`, (await inGroupAsk(em(a, GROUP))) === '' && sends().length === 0);
+  mode = 'down'; check('group: lookup down -> silence', (await inGroupAsk(em('spammer@gmail.com', GROUP))) === ''); mode = 'ok';
+  { const text = 'x https://evil.example/both spammer@gmail.com';
+    reset(); await message(msg(user(44444444), GROUP, text, { entities: [{ type: 'url', offset: 2, length: 25 }, { type: 'email', offset: 28, length: 17 }] }));
+    check('group: bad link and bad email -> one notice', calls('deleteMessage').length === 1 && sends(GROUP.id).length === 1, sends(GROUP.id).map((c) => c.params.text)); }
+  M.fetchRoutes.shift();
+}
+
 console.log('Public DM help');
 reset(); await message(msg(user(333), DM(333), 'hello'));
 check('stranger gets intro with add-to-group link', lastText().includes('startgroup=true'));

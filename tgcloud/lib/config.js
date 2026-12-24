@@ -61,6 +61,35 @@ export const OLD_DOMAINS = new Set([
   'shopify.com', 'paypal.com',
 ]);
 
+// StopForumSpam reports before an email address counts as bad (groups get a warning), and
+// before a message containing it is deleted. Admins' messages are never deleted.
+export const EMAIL_BAD_REPORTS = 2;
+export const EMAIL_DELETE_REPORTS = 10;
+
+// Free email providers: the domain says nothing about who's writing, so the bot points people
+// to the deeper checks below instead.
+export const FREE_EMAIL = new Set([
+  'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'ymail.com',
+  'rocketmail.com', 'aol.com', 'icloud.com', 'me.com', 'mac.com', 'proton.me', 'protonmail.com', 'pm.me',
+  'gmx.com', 'gmx.net', 'gmx.de', 'web.de', 'mail.com', 'zoho.com', 'yandex.com', 'yandex.ru', 'mail.ru',
+  'tutanota.com', 'tuta.com', 'fastmail.com', 'hey.com', 'qq.com', '163.com', 'hotmail.co.uk', 'yahoo.co.uk',
+  'live.co.uk', 'outlook.fr', 'hotmail.fr', 'yahoo.fr', 'comcast.net', 'verizon.net', 'att.net', 'sbcglobal.net',
+]);
+
+// Free websites where someone can look an address up themselves. The bot only links to them;
+// it never sends them an address.
+export const DEEPER_EMAIL_CHECKS = [
+  { name: 'IPQualityScore', url: 'https://www.ipqualityscore.com/email-reputation-checker' },
+  { name: 'CleanTalk', url: 'https://cleantalk.org/email-checker' },
+];
+
+// Names scammers like to borrow in a domain (paypa1-support.com). Lowercase, letters only.
+export const BRANDS = [
+  'paypal', 'amazon', 'apple', 'icloud', 'google', 'gmail', 'microsoft', 'outlook', 'hotmail', 'yahoo', 'netflix',
+  'telegram', 'whatsapp', 'facebook', 'instagram', 'coinbase', 'binance', 'metamask', 'venmo', 'cashapp', 'zelle',
+  'wellsfargo', 'usps', 'fedex', 'shopify', 'etsy', 'ebay', 'ticketmaster', 'eventbrite', 'airbnb', 'discord',
+];
+
 // The bot needs these admin rights. Labels match Telegram's admin settings screen.
 export const NEEDED_RIGHTS = [
   { key: 'admin', label: 'Make me an admin' },
