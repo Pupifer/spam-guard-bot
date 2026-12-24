@@ -36,7 +36,7 @@ Each warning also says which permission would let the bot handle it itself.
   - It also warns when a domain seems to borrow a well-known name, e.g. `paypa1-support.com`.
   - A clean result says "nothing found", never "safe".
   - For Gmail, Outlook and other free providers, the domain says nothing, so it links to sites where people can look deeper themselves.
-  - In groups it only speaks up when an address looks bad, with a warning reply. At 10 or more StopForumSpam reports it deletes the message (if it has "Delete messages") and tells the chat why. Admins' messages are never deleted.
+  - In groups it only speaks up when an address looks bad, with a warning reply. At 10 or more StopForumSpam reports, with StopForumSpam at least 75% confident it's spam, it deletes the message (if it has "Delete messages") and tells the chat why. Admins' messages are never deleted.
   - One report is "be careful" by DM and silence in groups; two or more is "looks bad". The numbers are in `config.js`.
 - **`@admin`.** Typing `@admin` (or `/admin`) mentions every admin, so they all get a notification.
 - **`/chatid`.** Replies with the group's ID. If the bot is an admin there, it adds a button an admin can tap to run a scam sweep.
@@ -181,7 +181,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 152 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 157 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 

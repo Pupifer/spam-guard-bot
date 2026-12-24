@@ -85,12 +85,16 @@ check('checklist has Check again', cl?.reply_markup?.inline_keyboard?.[0]?.[0]?.
 check('added as a regular member: no sweep yet (needs admin)', !M.enqueued.some((e) => e.name === 'sweep'));
 check('hello says it will check current members once it is an admin', helloT.includes("Once I'm an admin"));
 
+check('hello: DM checks offered; no email promise when it cannot see messages', helloT.includes("DM it to me") && !helloT.includes('Email addresses reported'), helloT);
+
 console.log('Privacy mode off');
 const G0 = { id: -100999, type: 'supergroup', title: 'Zero' };
 BOT.can_read_all_group_messages = true; await cache.delete('me');
 reset(); await myChatMember({ chat: G0, from: user(111), date: 0, old_chat_member: { status: 'left', user: BOT }, new_chat_member: { status: 'member', user: BOT } });
 const h0 = lastText(G0.id);
 check('privacy off + not admin: link warnings and @admin promised', h0.includes('get a warning') && h0.includes('@admin') && !h0.includes("can't see messages"), h0);
+
+check('hello: email warnings, no removal promised without rights', h0.includes('Email addresses reported for spam get a warning.'), h0);
 
 console.log('Promoted step by step (optional)');
 reset(); botRights = { status: 'administrator', can_restrict_members: false, can_delete_messages: true };
@@ -454,9 +458,10 @@ console.log('Emails by DM');
   const { createHash } = await import('node:crypto');
   const inputs = ['', 'abc', 'a@b.co', 'x'.repeat(55), 'x'.repeat(56), 'x'.repeat(64), 'x'.repeat(130), 'jos\u00e9@ex.com'];
   check('md5 matches the standard', inputs.every((s) => md5(s) === createHash('md5').update(s).digest('hex')));
-  const listed = { [md5('spammer@gmail.com')]: { appears: 1, frequency: 12, lastseen: '2026-11-02 10:00:00' }, [md5('once@gmail.com')]: { appears: 1, frequency: 1 }, [md5('nine@gmail.com')]: { appears: 1, frequency: '9' }, [md5('ten@gmail.com')]: { appears: 1, frequency: '10' } };
+  const listed = { [md5('spammer@gmail.com')]: { appears: 1, frequency: 12, lastseen: '2026-11-02 10:00:00' }, [md5('once@gmail.com')]: { appears: 1, frequency: 1 }, [md5('nine@gmail.com')]: { appears: 1, frequency: 9, confidence: 99 }, [md5('ten@gmail.com')]: { appears: 1, frequency: 10, lastseen: '2026-12-23 18:56:37', confidence: '75.00' },
+    [md5('low@gmail.com')]: { appears: 1, frequency: 25, confidence: 74.9 }, [md5('noconf@gmail.com')]: { appears: 1, frequency: 25 } };
   let mode = 'ok';
-  M.fetchRoutes.unshift([/stopforumspam/, (u) => mode === 'down' ? { status: 503, body: 'x' } : mode === 'odd' ? { body: { success: 1 } } : { body: { success: 1, emailHash: listed[/emailhash=(\w+)/.exec(u)[1]] || { appears: 0, frequency: 0 } } }]);
+  M.fetchRoutes.unshift([/stopforumspam/, (u) => mode === 'down' ? { status: 503, body: 'x' } : mode === 'odd' ? { body: { success: 1 } } : { body: { success: 1, emailhash: listed[/emailhash=(\w+)/.exec(u)[1]] || { appears: 0, frequency: 0 } } }]);
   const em = (a, chat = DM(333), text = 'who is ' + a) => msg(user(333), chat, text, { entities: [{ type: 'email', offset: text.indexOf(a), length: a.length }] });
   const ask = async (m) => { reset(); await cache.delete('dmlinks:333'); await message(m); return lastText(333); };
   let t = await ask(em('spammer@gmail.com'));
@@ -490,6 +495,12 @@ console.log('Emails by DM');
   check('...without repeating the address', !t.includes('ten@'));
   t = await inGroupAsk(joe(em('nine@gmail.com', GROUP)));
   check('group: 9 reports -> warning reply, not removed', calls('deleteMessage').length === 0 && t.includes('Careful with the email address') && t.includes('9 times') && !!sends(GROUP.id)[0].params.reply_parameters, t);
+  t = await inGroupAsk(joe(em('low@gmail.com', GROUP)));
+  check('group: 25 reports but under 75% -> warning only', calls('deleteMessage').length === 0 && t.includes('25 times') && t.includes('I left the message up.'), t);
+  t = await inGroupAsk(joe(em('noconf@gmail.com', GROUP)));
+  check('group: no confidence given -> warning only', calls('deleteMessage').length === 0 && t.includes('25 times') && !t.includes('confident'), t);
+  t = await ask(em('ten@gmail.com'));
+  check('DM: shows the confidence', t.includes('Looks bad') && t.includes("75% confident it's spam"), t);
   t = await inGroupAsk(adm(em('ten@gmail.com', GROUP)));
   check('group: 10 reports from an admin -> warning only', calls('deleteMessage').length === 0 && t.includes('because an admin posted it'), t);
   t = await inGroupAsk({ ...em('ten@gmail.com', GROUP), from: { id: 1087968824, is_bot: true, first_name: 'Group' }, sender_chat: GROUP });

@@ -2,7 +2,7 @@
 // hash of it, and the link checks get only the part after the @. A clean result is never
 // called safe, because these lists know few addresses and a sender's address can be faked.
 import { fetch } from 'sdk';
-import { FREE_EMAIL, BRANDS, EMAIL_BAD_REPORTS, EMAIL_DELETE_REPORTS } from './config.js';
+import { FREE_EMAIL, BRANDS, EMAIL_BAD_REPORTS, EMAIL_DELETE_REPORTS, EMAIL_DELETE_CONFIDENCE } from './config.js';
 import { esc, defang } from './util.js';
 import { inspectLinks, registrable } from './links.js';
 import { md5 } from './md5.js';
@@ -19,7 +19,7 @@ export function extractEmails(message) {
   return [...new Set(out.map((a) => a.trim().toLowerCase()))].filter((a) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a));
 }
 
-// { listed, times, last }, or null when the lookup didn't work or the answer wasn't understood.
+// { listed, times, confidence, last }, or null when the lookup didn't work or the answer wasn't understood.
 async function stopForumSpam(address) {
   try {
     const res = await fetch(`https://api.stopforumspam.org/api?emailhash=${md5(address)}&json`);
@@ -27,7 +27,7 @@ async function stopForumSpam(address) {
     const body = await res.json();
     const hit = Object.values(body || {}).flat().find((v) => v && typeof v === 'object' && 'appears' in v);
     if (!hit) throw new Error('unexpected answer');
-    return { listed: Number(hit.appears) > 0, times: Number(hit.frequency) || 1, last: /^\d{4}-\d\d-\d\d/.exec(String(hit.lastseen || ''))?.[0] };
+    return { listed: Number(hit.appears) > 0, times: Number(hit.frequency) || 1, confidence: Number(hit.confidence) || 0, last: /^\d{4}-\d\d-\d\d/.exec(String(hit.lastseen || ''))?.[0] };
   } catch (e) {
     console.warn('stopforumspam failed', e.message);
     return null;
@@ -53,7 +53,7 @@ function age(days) {
 
 // One verdict per address: `text` for a DM, whether to suggest a `deeper` check, and `warn`,
 // the reason worth telling a whole group (null when there isn't a strong one). `remove` is true
-// when the address has enough reports for the message to be deleted.
+// when it has enough reports, and enough confidence, for the message to be deleted.
 export async function emailVerdict(address) {
   const domain = address.split('@').pop();
   const free = FREE_EMAIL.has(domain) || FREE_EMAIL.has(registrable(domain));
@@ -65,10 +65,13 @@ export async function emailVerdict(address) {
   const dom = `<code>${esc(defang(domain.slice(0, 100)))}</code>`;
   const reported = sfs?.listed ? `reported ${sfs.times === 1 ? 'once' : `${sfs.times} times`} to StopForumSpam, a public spam database${sfs.last ? ` (last on ${sfs.last})` : ''}` : '';
 
+  // Sent as a number or as text, e.g. 99.7 or "80.00".
+  const sure = sfs?.listed && sfs.confidence ? `, which is ${Math.round(sfs.confidence)}% confident it's spam` : '';
+
   const bad = [];
-  if (sfs?.listed && sfs.times >= EMAIL_BAD_REPORTS) bad.push(`it's been ${reported}`);
+  if (sfs?.listed && sfs.times >= EMAIL_BAD_REPORTS) bad.push(`it's been ${reported}${sure}`);
   if (site?.bad.length) bad.push(`${dom} is ${esc(site.bad[0].reason)}`);
-  if (bad.length) return { text: `🚫 <b>Looks bad:</b> ${shown}\nWhy: ${bad.join('; ')}. I wouldn't reply or send anything.`, deeper: false, warn: bad.join('; '), remove: !!sfs?.listed && sfs.times >= EMAIL_DELETE_REPORTS };
+  if (bad.length) return { text: `🚫 <b>Looks bad:</b> ${shown}\nWhy: ${bad.join('; ')}. I wouldn't reply or send anything.`, deeper: false, warn: bad.join('; '), remove: !!sfs?.listed && sfs.times >= EMAIL_DELETE_REPORTS && sfs.confidence >= EMAIL_DELETE_CONFIDENCE };
 
   const careful = [];
   if (reported) careful.push(`it's been ${reported}`);

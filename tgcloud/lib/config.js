@@ -62,9 +62,11 @@ export const OLD_DOMAINS = new Set([
 ]);
 
 // StopForumSpam reports before an email address counts as bad (groups get a warning), and
-// before a message containing it is deleted. Admins' messages are never deleted.
+// before a message containing it is deleted. Deleting also needs StopForumSpam to be at least
+// this confident (0-100) that it's spam. Admins' messages are never deleted.
 export const EMAIL_BAD_REPORTS = 2;
 export const EMAIL_DELETE_REPORTS = 10;
+export const EMAIL_DELETE_CONFIDENCE = 75;
 
 // Free email providers: the domain says nothing about who's writing, so the bot points people
 // to the deeper checks below instead.

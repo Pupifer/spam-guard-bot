@@ -41,6 +41,8 @@ export async function hello(chat, rights) {
     sees
       ? `• Links to known scam or malware sites${newSites} ${acts ? 'are removed' : 'get a warning'}. Short links are followed to where they really go.`
       : "• I can't see messages here yet, so link checks are off. Make me an admin to turn them on.",
+    ...(sees ? [`• Email addresses reported for spam get a warning${acts ? ', or are removed if they have a lot of reports' : ''}.`] : []),
+    "• Not sure about a link or email address? DM it to me and I'll check it.",
     sees ? '• Type <b>@admin</b> to call the admins.' : '• Type /admin to call the admins.',
     ...(rights.admin ? [] : ["• Once I'm an admin, I'll also check whether anyone already here is on a spam list."]),
     '',
