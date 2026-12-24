@@ -1,10 +1,12 @@
 // Outside requests can stall on this platform, and there are no timers, so a stalled request
 // can't be given up on: the platform ends the whole run and the reply is lost. In practice the
 // first request of a run gets through and later ones are what stall. So:
-//   - each run asks only one outside service, and saves the answer;
-//   - to keep it quick, a check first works out what it will ask, and the questions go out side
-//     by side, each in a run of its own (tasks/probe.js). Whichever run finishes last carries on;
-//   - anything still missing is asked one run at a time;
+//   - the run that got the message asks everything itself, because queued runs can take many
+//     seconds to start. When nothing stalls, that's the whole check and the reply is quick;
+//   - in case it does stall, it first queues every question side by side, each in a run of its
+//     own (tasks/probe.js). They do nothing if there's already a reply; otherwise whichever
+//     finishes last carries on with the answers;
+//   - anything still missing after that is asked one run at a time;
 //   - every run has a retry queued behind it, which does nothing if the check has moved on;
 //   - after the last retry comes a wrap-up that asks nobody, so it can't stall. It answers from
 //     what's in and says what couldn't be checked.
@@ -50,7 +52,7 @@ async function keepAnswer(id, what, v, n) {
 // One fewer run to wait for. True for the last one in.
 const lastIn = async (id) => { try { return (await cache.incr(`left:${id}`, -1)) === 0; } catch { return false; } };
 
-// Send the questions out side by side. The first is left for this run to ask itself.
+// Queue the questions side by side, as a backup. The first isn't, because it doesn't stall.
 async function sendProbes({ kind, id, job }, run) {
   const plan = [];
   try { await run(job, async () => false, { id, attempt: 0, last: false, plan }); }
@@ -59,7 +61,7 @@ async function sendProbes({ kind, id, job }, run) {
   const short = plan.some((p) => p.spec.t === 'short');
   const probes = plan.filter((p) => !(short && p.spec.t === 'google')).slice(1, 1 + MAX_PROBES);
   if (!probes.length) return false;
-  await cache.set(`left:${id}`, probes.length + 1, { ttl: KEEP });
+  await cache.set(`left:${id}`, probes.length, { ttl: KEEP });
   for (const p of probes) if (!(await queue({ kind, id, job, ...p }, {}, 'probe'))) await lastIn(id);
   return true;
 }
@@ -89,7 +91,7 @@ async function go({ kind, id, n, s, job, covered, asked = false }, run) {
   if (!covered && n < WRAP_UP) covered = await queue(retry, { delay: RETRY_AFTER });
   const roomLeft = s < MAX_RUNS;
   const together = n === 0 && s === 0 && covered && kind !== 'test' && (await sendProbes({ kind, id, job }, run));
-  const ctx = { id, attempt: n, last: !covered, wrapUp: n === WRAP_UP, canHandOver: covered && roomLeft, asked };
+  const ctx = { id, attempt: n, last: !covered, wrapUp: n === WRAP_UP, canHandOver: covered && roomLeft && !together, asked };
   const claim = claimer(id);
   let finished;
   try {
@@ -98,11 +100,6 @@ async function go({ kind, id, n, s, job, covered, asked = false }, run) {
     if (e !== NEXT_RUN) {
       if (!covered) throw e;
       console.error(e); // the retry behind this run gets another go
-      return;
-    }
-    if (together) {
-      // The probes are out. If they're all back already, carry on here; if not, the last one will.
-      if (await lastIn(id)) await go({ kind, id, job, n, s: s + 1, asked: true }, run);
       return;
     }
     // The next run and its retry are both queued before this one's retry is told to stand down.

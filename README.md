@@ -105,7 +105,7 @@ Countersign's list is downloaded in full, so nobody's ID is sent there. No messa
 - **`@admin` has no cooldown.** A cooldown would mean storing something per chat. So someone can trigger `@admin` repeatedly.
 - **Removed people aren't banned for good.** They're kicked, so they can rejoin; if they're still listed, they're removed again.
 - **Outages let things through (fail-open).** If a list, Google, URLhaus or the domain-age lookup can't be reached, the person or link is let through instead of being removed by mistake.
-- **Outside services can stall.** The platform has no timeouts, so one that never answers ends the whole run. Stalls have only been seen after a run's first outside request, so each run makes just one, and a check's requests go out side by side in separate runs. Each check is also retried up to 3 times, 12 seconds apart, reusing the answers it already has. If something still can't be checked, DMs say what; groups stay quiet unless something bad was found.
+- **Outside services can stall.** The platform has no timeouts, so one that never answers ends the whole run. Stalls have only been seen after a run's first outside request, so while a check runs, each of its requests is also queued in a run of its own, as a backup. Each check is also retried up to 3 times, 12 seconds apart, reusing the answers it already has. If something still can't be checked, DMs say what; groups stay quiet unless something bad was found.
 - **Domain dates aren't always available.** Some country domains don't publish a registration date. Those links skip the age check, but Google and URLhaus still check them.
 
 ## Deploying
@@ -188,7 +188,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 217 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 219 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 

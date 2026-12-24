@@ -15,17 +15,20 @@ export async function updateAll(message) {
   const id = Math.random().toString(36).slice(2, 12);
   const names = LISTS.filter((l) => l.kind === 'list').map((l) => l.name);
   const last = await lastDownload();
-  const wait = last ? Math.ceil((last.at + HAUS_GAP_MS - Date.now()) / 60000) : 0;
-  if (wait <= 0) names.push(HAUS);
+  const wait = last ? Math.max(0, Math.ceil((last.at + HAUS_GAP_MS - Date.now()) / 1000)) : 0; // seconds
+  if (!wait) names.push(HAUS);
   const live = LISTS.filter((l) => l.kind === 'lookup').map((l) => l.name).join(', ');
   await reply(message, `🔄 Downloading ${names.map(esc).join(' and ')} again. I'll tell you how each one goes, within about a minute.` +
-    (wait > 0 ? `\n${HAUS} was tried less than 5 minutes ago, and they ask bots not to download more often. Try again in ${wait} min.` : '') +
+    (wait ? `\n${HAUS} allows one download every 5 minutes, so I'll do that one in about ${Math.ceil(wait / 60)} min and message you then. No need to send this again.` : '') +
     (live ? `\n<i>${esc(live)} has no offline copy; it's always asked live.</i>` : ''));
-  for (const list of names) {
+  const start = async (list, delay) => {
     const job = { list, id, message: slimMessage(message) };
-    await tasks.enqueue('update', { ...job, late: true }, { delay: WAIT });
-    await tasks.enqueue('update', job);
-  }
+    await tasks.enqueue('update', { ...job, late: true }, { delay: delay + WAIT });
+    await tasks.enqueue('update', job, { delay });
+  };
+  for (const list of names) await start(list, 0);
+  // Only one waiting URLhaus download at a time, however often /update is sent.
+  if (wait && (await cache.add('upd:haus-waiting', 1, { ttl: wait + WAIT }))) await start(HAUS, wait);
 }
 
 export async function updateOne({ list, id, message, late }) {
