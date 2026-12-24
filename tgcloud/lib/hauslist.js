@@ -52,23 +52,31 @@ export async function onLocalList(url) {
 
 export const listInfo = () => cache.get('uhl:meta');
 
+// How the last download went, for /test: { at, what }. "started" that stays means it was cut off.
+export const lastDownload = () => cache.get('uhl:last');
+const note = async (what) => { try { await cache.set('uhl:last', { at: Date.now(), what }, { ttl: KEEP }); } catch {} };
+
 // Download a fresh copy if the current one is old. Run every hour by a schedule, so a download
-// that fails or hangs is tried again an hour later.
+// that fails or hangs is tried again an hour later. Returns { ok, count } or { ok: false, why }.
 export async function refreshList({ force = false } = {}) {
   const meta = await listInfo();
-  if (!force && meta && Date.now() - meta.at < REFRESH_MS) return;
+  if (!force && meta && Date.now() - meta.at < REFRESH_MS) return { ok: true, count: meta.count };
   const key = await kv.get('key:urlhaus');
-  if (!key) return;
+  if (!key) return { ok: false, why: 'no URLhaus key set' };
   let text;
+  await note('started, but no answer yet');
   try {
     const res = await fetch(`https://urlhaus-api.abuse.ch/v2/files/exports/${encodeURIComponent(key)}/recent.csv`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     text = await res.text();
   } catch (e) {
     // The key is part of the address, so keep it out of the log.
-    console.warn('URLhaus list download failed:', String(e.message).split(key).join('***'));
-    return;
+    const why = String(e.message).split(key).join('***').slice(0, 200);
+    console.warn('URLhaus list download failed:', why);
+    await note(`failed: ${why}`);
+    return { ok: false, why };
   }
+  await note(`downloaded ${Math.round(text.length / 1024)} KB, but reading it didn't finish`);
   const pieces = Array.from({ length: PIECES }, () => new Set());
   let count = 0;
   for (const line of text.split(/\r?\n/)) {
@@ -79,7 +87,21 @@ export async function refreshList({ force = false } = {}) {
     pieces[piece].add(print);
     count++;
   }
-  if (count < MIN_LINKS) { console.warn('URLhaus list looks broken:', count, 'links'); return; }
-  await Promise.all(pieces.map((p, i) => cache.set(`uhl:${i}`, [...p], { ttl: KEEP })));
-  await cache.set('uhl:meta', { at: Date.now(), count }, { ttl: KEEP - 60 });
+  if (count < MIN_LINKS) {
+    const why = `only ${count} links in ${Math.round(text.length / 1024)} KB`;
+    console.warn('URLhaus list looks broken:', why);
+    await note(why);
+    return { ok: false, why };
+  }
+  try {
+    await Promise.all(pieces.map((p, i) => cache.set(`uhl:${i}`, [...p], { ttl: KEEP })));
+    await cache.set('uhl:meta', { at: Date.now(), count }, { ttl: KEEP - 60 });
+  } catch (e) {
+    console.warn('URLhaus list could not be saved:', e.message);
+    const why = `couldn't save ${count} links: ${String(e.message).slice(0, 200)}`;
+    await note(why);
+    return { ok: false, why };
+  }
+  await note('ok');
+  return { ok: true, count };
 }

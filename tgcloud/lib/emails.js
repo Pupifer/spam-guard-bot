@@ -21,7 +21,7 @@ export function extractEmails(message) {
 }
 
 // { listed, times, confidence, last }, or null when the lookup didn't work or the answer wasn't understood.
-async function stopForumSpam(address) {
+export async function stopForumSpam(address) {
   try {
     const res = await fetch(`https://api.stopforumspam.org/api?emailhash=${md5(address)}&json`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -59,7 +59,7 @@ export async function emailVerdict(address, ctx = null) {
   const domain = address.split('@').pop();
   const free = FREE_EMAIL.has(domain) || FREE_EMAIL.has(registrable(domain));
   let incomplete = false; // some check couldn't be done, so it's worth another try
-  const sfs = await askOnce(ctx, `sfs:${md5(address)}`, () => stopForumSpam(address), () => { incomplete = true; });
+  const sfs = await askOnce(ctx, `sfs:${md5(address)}`, () => stopForumSpam(address), () => { incomplete = true; }, { t: 'sfs', address });
   // Reports alone settle it, so don't wait on the slower domain checks: one that hangs or fails
   // would otherwise swallow the answer.
   let site = null;

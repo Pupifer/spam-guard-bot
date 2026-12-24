@@ -7,7 +7,7 @@ import { esc, defang, reply } from './util.js';
 import { withRetry, slimMessage, askOnce, NEXT_RUN } from './patience.js';
 import { safeBrowsing, urlhaus, domainAgeDays, hostOf, registrable, inspectLinks } from './links.js';
 import { checkDm } from './dmlinks.js';
-import { listInfo } from './hauslist.js';
+import { listInfo, lastDownload } from './hauslist.js';
 
 export async function testChecks(message, input) {
   const host = hostOf(input || '');
@@ -41,10 +41,11 @@ export async function runTest({ message, host }, claim, ctx) {
     lines.push(line || `🛑 ${name}: ${(await cache.get(tries)) ? 'stalled every time' : 'not reached'}`);
   }
 
-  const list = await listInfo();
+  const list = await listInfo(), last = await lastDownload();
+  const trouble = last && last.what !== 'ok' ? ` Last try, ${Math.round((Date.now() - last.at) / 60000)} min ago: ${esc(last.what)}` : '';
   lines.push(list
-    ? `✅ Local URLhaus list: ${list.count} links, ${Math.round((Date.now() - list.at) / 60000)} min old`
-    : '⬜️ Local URLhaus list: not downloaded yet');
+    ? `✅ Local URLhaus list: ${list.count} links, ${Math.round((Date.now() - list.at) / 60000)} min old.${trouble}`
+    : `⬜️ Local URLhaus list: not downloaded yet.${trouble || ' No tries yet.'}`);
 
   try {
     const { clean } = await inspectLinks([url], undefined, ctx);

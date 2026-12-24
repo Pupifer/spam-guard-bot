@@ -33,7 +33,8 @@ function parseList(format, text) {
 }
 
 // Download a list. Returns a Set of IDs, or null if it couldn't be fetched or looks broken.
-export async function downloadList(src) {
+// `note` is told why it failed.
+export async function downloadList(src, note) {
   try {
     const res = await fetch(src.url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -42,13 +43,14 @@ export async function downloadList(src) {
     return ids;
   } catch (e) {
     console.warn(`${src.name} download failed:`, e.message);
+    note?.(e.message);
     return null;
   }
 }
 
 // Refresh the cached copy of a list. Returns the Set (or null on failure).
-async function refreshCache(src) {
-  const ids = await downloadList(src);
+async function refreshCache(src, note) {
+  const ids = await downloadList(src, note);
   if (!ids) return null;
   const buckets = Array.from({ length: BUCKETS }, () => []);
   for (const id of ids) buckets[id % BUCKETS].push(id);
@@ -58,6 +60,13 @@ async function refreshCache(src) {
   catch (e) { cacheable = false; } // a piece over 64 KB: fall back to downloading each time
   if (cacheable) await cache.set(`list:${s}:meta`, { count: ids.size, at: Date.now() }, { ttl: LIST_TTL - 60 });
   return ids;
+}
+
+// For /update: { ok, count } or { ok: false, why }.
+export async function updateList(src) {
+  let why = 'the download failed';
+  const ids = await refreshCache(src, (m) => { why = m; });
+  return ids ? { ok: true, count: ids.size } : { ok: false, why };
 }
 
 // Run hourly. A download that fails is tried again an hour later.

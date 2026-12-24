@@ -165,13 +165,26 @@ async function rememberedAgeDays(ctx, domain, failed) {
     if (known) return daysSince(known);
   } catch {}
   // 0 stands for "no date published", so that isn't mistaken for a failure.
-  const t = await askOnce(ctx, `rdap:${domain}`, async () => {
-    let bad = false;
-    const r = await registeredAt(domain, () => { bad = true; });
-    return bad ? null : r ?? 0;
-  }, failed) || null;
+  const spec = { t: 'rdap', domain };
+  const t = await askOnce(ctx, `rdap:${domain}`, () => linkAsk(spec), failed, spec) || null;
   if (t != null) { try { await cache.set(key, t, { ttl: REMEMBER_DATE }); } catch {} }
   return daysSince(t);
+}
+
+// Ask one question. Returns null when it couldn't be answered.
+export async function linkAsk(q) {
+  let failed = false;
+  const fail = () => { failed = true; };
+  if (q.t === 'rdap') { const r = await registeredAt(q.domain, fail); return failed ? null : r ?? 0; }
+  if (q.t === 'short') { const d = await unshorten(q.url, fail); return failed ? null : d ?? ''; }
+  if (q.t === 'google') { const m = await safeBrowsing(q.urls, await kv.get('key:gsb')); return m && [...m]; }
+  const uhKey = await kv.get('key:urlhaus');
+  if (q.t === 'uh') { const r = await urlhaus('url', 'url', q.url, uhKey); return r && { hit: r.query_status === 'ok' }; }
+  if (q.t === 'uhsite') {
+    const r = await urlhaus('host', 'host', q.host, uhKey);
+    return r && { hit: r.query_status === 'ok' && (r.urls || []).some((x) => x.url_status === 'online') };
+  }
+  return null;
 }
 
 // Check the links in a group message. `bad` is [{ url, domain, via, reason }]; `missed` is true
@@ -209,11 +222,8 @@ export async function inspectLinks(urls, trace = async () => {}, ctx = null) {
     const host = hostOf(url);
     const it = { url, chain: [url], via: null, unresolved: false, missed: false };
     if (host && SHORTENERS.has(registrable(host) || host)) {
-      const dest = await askOnce(ctx, `short:${badKey(url)}`, async () => {
-        let failed = false;
-        const d = await unshorten(url, () => { failed = true; });
-        return failed ? null : d ?? '';
-      }, () => { it.missed = true; });
+      const spec = { t: 'short', url };
+      const dest = await askOnce(ctx, `short:${badKey(url)}`, () => linkAsk(spec), () => { it.missed = true; }, spec);
       if (dest) { it.chain.push(dest); it.via = host; }
       else it.unresolved = true;
       const knownDest = dest ? await cache.get(badKey(dest)) : null;
@@ -232,10 +242,8 @@ export async function inspectLinks(urls, trace = async () => {}, ctx = null) {
   let gsb = null;
   if (gsbKey && items.length) {
     const all = [...new Set(items.flatMap((i) => i.chain))];
-    const hits = await askOnce(ctx, `google:${badKey(all.join(' '))}`, async () => {
-      const m = await safeBrowsing(all, gsbKey);
-      return m && [...m];
-    }, () => { for (const it of items) it.missed = true; });
+    const spec = { t: 'google', urls: all };
+    const hits = await askOnce(ctx, `google:${badKey(all.join(' '))}`, () => linkAsk(spec), () => { for (const it of items) it.missed = true; }, spec);
     gsb = hits && new Map(hits);
   }
 
@@ -273,19 +281,15 @@ export async function inspectLinks(urls, trace = async () => {}, ctx = null) {
     if (uhKey) {
       for (const u of it.chain) {
         await trace('asking URLhaus about the link');
-        const link = await askOnce(ctx, `uh:${badKey(u)}`, async () => {
-          const r = await urlhaus('url', 'url', u, uhKey);
-          return r && { hit: r.query_status === 'ok' };
-        }, uhFailed);
+        const linkQ = { t: 'uh', url: u };
+        const link = await askOnce(ctx, `uh:${badKey(u)}`, () => linkAsk(linkQ), uhFailed, linkQ);
         if (link?.hit) { await foundBad(it, u, 'a known malware link (URLhaus)'); continue next; }
         const h = hostOf(u);
         const d = registrable(h);
         if (!h || (d && (OLD_DOMAINS.has(d) || FILE_HOSTS.has(d) || SHARED_HOSTS.has(d))) || SHORTENERS.has(d || h)) continue;
         await trace('asking URLhaus about the site');
-        const site = await askOnce(ctx, `uhsite:${badKey(h)}`, async () => {
-          const r = await urlhaus('host', 'host', h, uhKey);
-          return r && { hit: r.query_status === 'ok' && (r.urls || []).some((x) => x.url_status === 'online') };
-        }, uhFailed);
+        const siteQ = { t: 'uhsite', host: h };
+        const site = await askOnce(ctx, `uhsite:${badKey(h)}`, () => linkAsk(siteQ), uhFailed, siteQ);
         if (site?.hit) { await foundBad(it, u, 'a site that is serving malware (URLhaus)'); continue next; }
       }
     }
