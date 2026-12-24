@@ -1,6 +1,6 @@
 # Pup & Furry De-Scamming Bot
 
-**[@pupfurryscambot](https://t.me/pupfurryscambot)** is a small, free Telegram group bot that keeps spammers and scam links out of a chat. [Add it to your group](https://t.me/pupfurryscambot?startgroup=true) · [About the bot](https://pupifer.com/scam-bot)
+**[@pupfurryscambot](https://t.me/pupfurryscambot)** is a small, free Telegram group bot that keeps spammers, scam links and reported email addresses out of a chat. [Add it to your group](https://t.me/pupfurryscambot?startgroup=true) · [About the bot](https://pupifer.com/scam-bot)
 
 It runs on [Telegram Serverless](https://core.telegram.org/bots/serverless), so there's no server to look after. It keeps no member lists, no messages and no per-chat settings: it acts on what it sees as it happens. The few things it does keep are listed under [What's stored](#whats-stored).
 
@@ -8,7 +8,7 @@ Questions? Message [@pupifer_dog](https://t.me/pupifer_dog) on Telegram.
 
 ## Two ways to run it
 
-**As a regular member (no admin rights needed).** The bot watches and warns. It tells the chat when someone on a spam list joins, and replies to messages with bad links so nobody opens them. Admins do the removing. This is the easy way into a group: nobody has to hand a bot admin powers.
+**As a regular member (no admin rights needed).** The bot watches and warns. It tells the chat when someone on a spam list joins, and replies to messages with bad links or reported email addresses. Admins do the removing. This is the easy way into a group: nobody has to hand a bot admin powers.
 
 **As an admin with "Ban users" and "Delete messages".** The bot removes listed accounts and bad links itself, and tells the chat when it does.
 
@@ -18,7 +18,7 @@ Questions? Message [@pupifer_dog](https://t.me/pupifer_dog) on Telegram.
 | Admin missing one of those | "⚠️ Heads up: X is on a spam list. I can't remove them, so an admin should." | Replies "⚠️ Careful: this link is… An admin should delete this message." |
 | Regular member | Same warning (seen through the "X joined" notice) | Same warning, **if privacy mode is off** (see Deploying) |
 
-Each warning also says which permission would let the bot handle it itself.
+Link and join warnings also say which permission would let the bot handle it itself. Email addresses have their own rules, under [What it does](#what-it-does).
 
 ## What it does
 
@@ -74,12 +74,14 @@ No member lists, no messages and no per-chat settings. This is everything it kee
 | Owner's Telegram ID, Google Safe Browsing key, URLhaus key | `kv` | Until changed |
 | A copy of each downloaded spam list (public data) | `cache` | Refreshed about every 3 hours; 1 day at most |
 | The setup checklist DM's ID, with the group's ID and the admin it was sent to, so it can be edited in place | `cache` | 1 day, then deleted automatically |
+| A scam sweep in progress: the group's ID and name, who to report to, and any listed members found so far | Task queue | Until the report is sent, usually a few minutes |
 | A running sweep's step number, under a random ID (no chat) | `cache` | 1 hour |
 | How many link or email messages someone has DMed in the last minute | `cache` | 1 minute |
 | **Until Dec 31, 2026 only:** IDs of groups already picked up by the catch-up sweep, so each is swept once | `kv` | Until Dec 31, 2026 |
 | When a domain was registered (public data, by domain name only: no chat, no poster) | `cache` | 7 days |
 | A copy of URLhaus's list of malware links from the past 30 days, as fingerprints (public data) | `cache` | Refreshed about every 3 hours; 3 days at most |
-| A link or email check in progress: the links and addresses, who posted them, and which message to reply to (no other message text) | Task queue | About 20 seconds, or up to about a minute if a service stalls |
+| How the last URLhaus download went | `cache` | 3 days at most |
+| A link or email check in progress: the links and addresses, who posted them, and which message to reply to (no other message text) | Task queue | About 12 seconds, or up to about a minute if a service stalls |
 | That check's answers so far, and whether it finished, under a random ID | `cache` | Up to 5 minutes |
 | The bot's own name and username | `cache` | 1 day |
 | Links found to be bad, by a hash of the URL only (no chat, no poster) | `cache` | Up to 7 days; a "new domain" result only until the domain turns 30 days old |
@@ -123,6 +125,7 @@ Telegram Serverless doesn't read from GitHub by itself. The code is uploaded by 
    ```
    admin - Call the group's admins
    chatid - Show this chat's ID
+   chats - Pick a group to sweep (in a DM with me)
    ```
 
 ### 2. Choose the owner (in this repo)
@@ -153,7 +156,7 @@ npx tgcloud login      # paste the CLI access token when asked
 npx tgcloud push       # uploads the bot
 ```
 
-To deploy changes later, run `git pull` and then `npm run deploy` in that folder. To see the bot's logs, run `npm run logs`.
+To deploy changes later, run `git pull` and then `npm run deploy` in that folder. Telegram doesn't keep logs of past runs, so use `/test` and `/update` (below) to see what's working.
 
 ### 4. Add the link-check keys (in Telegram, DM the bot)
 
@@ -164,7 +167,7 @@ To deploy changes later, run `git pull` and then `npm run deploy` in that folder
 /status                      # check both keys are set
 ```
 
-The bot deletes each `/setkey` message after saving the key. The keys are stored in the bot's own storage on Telegram, not in this repo. `/check <user id>` checks someone against the spam lists. `/update` downloads the offline lists (Countersign and URLhaus) again now. `/test <domain>` runs each link check and shows which ones answer.
+The bot deletes each `/setkey` message after saving the key. The keys are stored in the bot's own storage on Telegram, not in this repo. `/check <user id>` checks someone against the spam lists. `/update` downloads the offline lists (Countersign and URLhaus) again now; URLhaus allows one download every 5 minutes, so it waits if needed. `/test <domain>` runs each link check and shows which ones answer. Only the owner can use these.
 
 ### 5. Add it to a group
 
@@ -180,7 +183,10 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 - `SHORTENERS`: the short-link domains that get followed.
 - `NEW_DOMAIN_DAYS`: how recently a domain must have been registered to be flagged (default 30).
 - `OLD_DOMAINS`: big sites that skip the domain-age lookup.
-- `FILE_HOSTS`: file-sharing sites, where one bad upload doesn't make the whole site bad.
+- `FILE_HOSTS` and `SHARED_HOSTS`: places anyone can upload to, where one bad file doesn't make the whole site bad. `FILE_HOSTS` also get the "can't check the file" note in DMs.
+- `EMAIL_BAD_REPORTS`, `EMAIL_DELETE_REPORTS`, `EMAIL_DELETE_CONFIDENCE`: when an email address gets a warning (2 reports) or its message is deleted (10 reports and 75% confidence).
+- `FREE_EMAIL`, `BRANDS`, `DEEPER_EMAIL_CHECKS`: free email providers, names scammers borrow, and the sites suggested for a deeper look.
+- `RESWEEP_UNTIL`: end date of the catch-up sweep.
 
 ## Tests
 
