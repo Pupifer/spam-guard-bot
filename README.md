@@ -210,3 +210,9 @@ test/         stand-in sdk and scenarios
 docs/         Telegram Serverless SDK reference
 .github/      the test-and-deploy workflow
 ```
+
+## Disclaimer
+
+This bot does its best to catch as much as it can, but it won't catch everything, and it can get things wrong. It relies on public lists and outside services that can be incomplete, out of date or unavailable, so don't treat it as the final word on whether a person, link or email address is safe. "Looks safe", or no warning at all, isn't a guarantee.
+
+You're responsible for what you click, open, download, reply to, share or pay for. If something feels off, don't click it. Ask an admin or check another way first. The bot is free and provided as is, with no guarantees.
