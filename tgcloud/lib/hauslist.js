@@ -1,8 +1,9 @@
 // A local copy of URLhaus's own list of malware links from the past 30 days, so known ones are
-// caught without asking. It comes straight from URLhaus (documented at urlhaus.abuse.ch/api). Kept as fingerprints, in pieces because a cache value holds at most 64 KB.
+// caught without asking. It comes straight from URLhaus. This is their links-only file: the
+// full table (recent.csv) is over the 30 MB the platform lets one response be. Kept as fingerprints, in pieces because a cache value holds at most 64 KB.
 import { fetch, kv, cache, tasks } from 'sdk';
 
-const PIECES = 64;
+const PIECES = 128;
 const KEEP = 3 * 86400;          // seconds: an old copy is better than none if refreshing fails
 const REFRESH_MS = 3 * 3600000;  // how old the copy may get before it's downloaded again
 const MIN_LINKS = 100;           // fewer than this is treated as a broken download
@@ -23,8 +24,9 @@ function fingerprint(s) {
   return { piece: a % PIECES, print: a.toString(36) + '.' + b.toString(36) };
 }
 
-// The malware link in one CSV row. Rows also hold a link to URLhaus's own page about it.
+// The malware link in one line of either file. Table rows also hold a link to URLhaus's own page about it.
 function linkIn(row) {
+  if (/^https?:\/\//i.test(row)) return row.trim(); // the links-only file: one per line
   for (const m of row.matchAll(/(?:^|,)\s*(?:"(https?:\/\/(?:[^"]|"")*)"|(https?:\/\/[^,\s"]+))/gi)) {
     const u = m[1] ? m[1].replace(/""/g, '"') : m[2];
     if (!/^https?:\/\/urlhaus\.abuse\.ch\//i.test(u)) return u;
@@ -66,7 +68,7 @@ export async function refreshList({ force = false } = {}) {
   let text;
   await note('started, but no answer yet');
   try {
-    const res = await fetch(`https://urlhaus-api.abuse.ch/v2/files/exports/${encodeURIComponent(key)}/recent.csv`);
+    const res = await fetch(`https://urlhaus-api.abuse.ch/v2/files/exports/${encodeURIComponent(key)}/urls_recent.txt`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     text = await res.text();
   } catch (e) {
