@@ -31,7 +31,7 @@ M.fetchRoutes.push([/safebrowsing/, (u, init) => {
 M.fetchRoutes.push([/urlhaus-api.*\/url\//, (u, init) => ({ body: { query_status: init.body.o.url.includes('malware.example') ? 'ok' : 'no_results' } })]);
 M.fetchRoutes.push([/urlhaus-api.*\/host\//, () => ({ body: { query_status: 'no_results' } })]);
 M.fetchRoutes.push([/rdap\.org\/domain\/brandnew\.xyz/, () => ({ body: { events: [{ eventAction: 'registration', eventDate: new Date(Date.now() - 5 * 86400000).toISOString() }] } })]);
-M.fetchRoutes.push([/rdap\.org/, () => ({ body: { events: [{ eventAction: 'registration', eventDate: '2005-01-01T00:00:00Z' }] } })]);
+M.fetchRoutes.push([/rdap\.(org|verisign\.com)/, () => ({ body: { events: [{ eventAction: 'registration', eventDate: '2005-01-01T00:00:00Z' }] } })]);
 
 // fake Telegram
 const BOT = { id: 999, is_bot: true, first_name: 'Spam Guard', username: 'SpamGuardBot' };
@@ -235,7 +235,9 @@ check('hidden text_link caught', calls('deleteMessage').length === 1);
 reset(); await edited(urlMsg(user(44444444), 'edit https://evil.example/e', 'https://evil.example/e'));
 check('edits checked', calls('deleteMessage').length === 1);
 reset(); await message(urlMsg(user(44444444), 'again https://oldsite.com/x', 'https://oldsite.com/x'));
-check('clean links are not cached: checked live again', calls('FETCH').some((c) => /rdap/.test(c.params.url)));
+check('clean links are not cached: checked live again', calls('FETCH').some((c) => /safebrowsing/.test(c.params.url)));
+check('...but the registration date is remembered', !calls('FETCH').some((c) => /rdap/.test(c.params.url)));
+check('...by domain only, for a week', Math.abs(cache._m.get('reg:oldsite.com').exp - Date.now() - 7 * 86400000) < 60000 && typeof cache._m.get('reg:oldsite.com').val === 'number');
 reset(); await message(urlMsg(user(44444444), 'again https://evil.example/login', 'https://evil.example/login'));
 check('known-bad link removed from cache, no lookups', calls('deleteMessage').length === 1 && calls('FETCH').length === 0 && lastText(GROUP.id).includes('Google Safe Browsing'));
 reset(); await message(urlMsg(user(44444444), 'again bit.ly/scam', 'bit.ly/scam'));
@@ -538,23 +540,31 @@ console.log('A service that never answers');
   await clear(); M.fetchRoutes.unshift(stuck);
   reset(); let r = await orHung(message(U(333, DM(333), 'https://oldsite.com/h')));
   const j = job();
-  check('DM: first try hangs, a second is queued', r === 'hung' && sends(333).length === 0 && j.opts.delay === 25);
+  check('DM: first try hangs, a second is queued', r === 'hung' && sends(333).length === 0 && j.opts.delay === 12);
   check('...without the message text', !JSON.stringify(j.input.job.message).includes('oldsite'));
-  skew = 25000; reset(); r = await orHung(recheck(j.input, {}));
+  skew = 12000; reset(); r = await orHung(recheck(j.input, {}));
   check('DM: second try answers, and says URLhaus was not checked', r === 'done' && lastText(333).includes("Can't tell for sure") && lastText(333).includes('URLhaus'), lastText(333));
+  { const ageStuck = [/rdap/, () => new Promise(() => {})]; await clear(); M.fetchRoutes.shift(); M.fetchRoutes.unshift(ageStuck);
+    reset(); r = await orHung(message(U(333, DM(333), 'https://never-seen.com/a'))); const j2 = job();
+    check('.com goes straight to its registry', calls('FETCH').some((c) => c.params.url === 'https://rdap.verisign.com/com/v1/domain/never-seen.com') && !calls('FETCH').some((c) => /rdap\.org/.test(c.params.url)));
+    skew = 24000; reset(); await orHung(recheck(j2.input, {}));
+    check('domain age stuck: answered, but not called safe', r === 'hung' && lastText(333).includes("Can't tell for sure") && lastText(333).includes('look up how old the domain is') && !lastText(333).includes('Looks safe'), lastText(333));
+    M.fetchRoutes.shift(); M.fetchRoutes.unshift([/rdap/, () => ({ status: 404, body: '' })]); await clear();
+    t404: { reset(); await message(U(333, DM(333), 'https://nodate.zz/a')); check('no published date: still allowed to look safe', lastText(333).includes('Looks safe') && lastText(333).includes("doesn't publish"), lastText(333)); }
+    M.fetchRoutes.shift(); await clear(); M.fetchRoutes.unshift(stuck); await cache.set('slow:urlhaus', Date.now() - 7000, { ttl: 60 }); }
   reset(); r = await orHung(message(U(333, DM(333), 'https://oldsite.com/h2')));
   check('next DM skips it and is answered at once', r === 'done' && lastText(333).includes('oldsite[.]com'), lastText(333));
   reset(); r = await orHung(message(U(44444444, GROUP, 'https://brandnew.xyz/hh')));
   check('group: new domain still caught while URLhaus is stuck', r === 'done' && calls('deleteMessage').length === 1);
   reset(); r = await orHung(message(msg(user(111), DM(111), '/test oldsite.com')));
-  check('/test gets past it and says why', r === 'done' && calls('editMessageText').at(-1).params.text.includes("didn't answer last time"), calls('editMessageText').at(-1)?.params.text);
-  M.fetchRoutes.shift(); skew = 61000; reset(); await message(U(333, DM(333), 'https://oldsite.com/h3'));
+  check('/test gets past it and says why', r === 'done' && lastText(111).includes("didn't answer last time"), lastText(111));
+  M.fetchRoutes.shift(); skew = 24000 + 61000; reset(); await message(U(333, DM(333), 'https://oldsite.com/h3'));
   check('a minute later the service is tried again', calls('FETCH').some((c) => /urlhaus/.test(c.params.url)) && lastText(333).includes('Looks safe'), lastText(333));
   M.fetchRoutes.unshift(stuck);
   await clear(); skew = 0; const g = 'https://fresh-hang.xyz/a';
   M.fetchRoutes.unshift([/rdap\.org\/domain\/fresh-hang/, () => ({ body: { events: [{ eventAction: 'registration', eventDate: new Date(realNow() - 86400000 * 3).toISOString() }] } })]);
   reset(); r = await orHung(message(U(44444444, GROUP, g))); const gj = job();
-  skew = 25000; reset(); await orHung(recheck(gj.input, {}));
+  skew = 12000; reset(); await orHung(recheck(gj.input, {}));
   check('group: cut-off check is redone, bad link removed', r === 'hung' && calls('deleteMessage').length === 1 && lastText(GROUP.id).includes('registered 3 days ago'), lastText(GROUP.id));
   M.fetchRoutes.shift(); M.fetchRoutes.shift(); await clear(); skew = 0;
   reset(); await message(U(333, DM(333), 'https://oldsite.com/ok')); const okJob = job();
@@ -565,15 +575,18 @@ console.log('A service that never answers');
 
 console.log('/test');
 {
-  const shown = () => calls('editMessageText').at(-1)?.params.text || '';
+  const shown = () => lastText(111);
+  const recheck = await H('tasks/recheck.js');
   reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));
-  check('all checks, the full check and the reply reported', (shown().match(/✅/g) || []).length === 6 && lastText(111).includes('Looks safe') && shown().includes('Done.'), shown());
+  check('all checks, the full check and the reply reported', (shown().match(/✅/g) || []).length === 6 && sends(111).some((c) => c.params.text.includes('Looks safe')), shown());
+  check('three messages in all, no edits', sends(111).length === 3 && calls('editMessageText').length === 0);
   M.fetchRoutes.unshift([/rdap/, () => ({ status: 429, body: 'x' })]);
   reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));
   check('a refusal shows its reason', shown().includes('❌ Domain age (RDAP): HTTP 429'), shown());
   M.fetchRoutes.shift(); M.fetchRoutes.unshift([/urlhaus-api.*host/, () => new Promise(() => {})]);
   reset(); await Promise.race([message(msg(user(111), DM(111), '/test oldsite.com')), new Promise((r) => setTimeout(r, 300))]);
-  check('a hang leaves its step on screen', shown().includes('⏳ URLhaus, site') && !shown().includes('Done.'), shown());
+  { const j = JSON.parse(JSON.stringify(M.enqueued.find((e) => e.input.kind === 'test').input)); await recheck(j, {});
+    check('a hang: the retry says which step', shown().includes('Cut off at: URLhaus, site') && shown().includes('✅ URLhaus, link'), shown()); }
   M.fetchRoutes.shift();
   { const real = cache.get; cache.get = async (k) => { if (String(k).startsWith('bad:')) throw new Error('cache says no'); return real(k); };
     reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));

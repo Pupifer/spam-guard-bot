@@ -48,15 +48,16 @@ function cleanLine(c) {
   if (passed.length) why.push(`not flagged by ${passed.join(' or ')}`);
   if (c.longEstablished) why.push('a well-known site');
   else if (c.days != null) why.push(`the domain is ${age(c.days)} old`);
-  else if (NEW_DOMAIN_DAYS > 0) why.push("I couldn't find out how old the domain is");
+  else if (NEW_DOMAIN_DAYS > 0 && c.ageOk) why.push("its registry doesn't publish how old the domain is");
   const because = why.join('; ');
 
   const odd = [...new Set([...oddities(c.url), ...oddities(c.dest)])];
   if (odd.length) return `⚠️ <b>Be careful:</b> ${name}\nWhy: ${esc(odd.join('; '))}. Otherwise: ${esc(because)}.`;
   if (c.unresolved) return `❔ <b>Can't tell:</b> ${name}\nWhy: it's a short link and I couldn't see where it goes.`;
-  if (passed.length < 2) {
-    const missed = [!c.google && 'Google Safe Browsing', !c.urlhaus && 'URLhaus'].filter(Boolean).join(' and ');
-    return `❔ <b>Can't tell for sure:</b> ${name}\nWhy: I couldn't check it with ${missed} just now. What I did find: ${esc(because)}.`;
+  if (passed.length < 2 || !c.ageOk) {
+    const missed = [!c.google && 'Google Safe Browsing', !c.urlhaus && 'URLhaus'].filter(Boolean).map((s) => `check it with ${s}`);
+    if (!c.ageOk) missed.push(`look up how old the domain is`);
+    return `❔ <b>Can't tell for sure:</b> ${name}\nWhy: I couldn't ${missed.join(' or ')} just now. What I did find: ${esc(because)}.`;
   }
   const tg = ['t.me', 'telegram.me', 'telegram.dog'].includes(registrable(host))
     ? " It opens in Telegram, and I can't judge the chat or person behind it." : '';

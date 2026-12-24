@@ -122,19 +122,49 @@ export async function urlhaus(path, field, value, key, note) {
   }
 }
 
-// Days since the domain was registered, via RDAP. null when unknown.
-export async function domainAgeDays(domain, note) {
+// .com and .net dates come straight from their registry. For everything else rdap.org finds the
+// right registry and redirects there.
+const REGISTRY = {
+  com: 'https://rdap.verisign.com/com/v1/domain/',
+  net: 'https://rdap.verisign.com/net/v1/domain/',
+};
+const DAY = 86400000;
+const REMEMBER_DATE = 7 * 86400; // seconds; short enough to notice a domain that lapsed and was sold
+
+// When the domain was registered (ms), via RDAP. null when it isn't published (HTTP 404, or no
+// date in the answer) or the lookup failed; only a failure calls `note`.
+async function registeredAt(domain, note) {
+  const direct = REGISTRY[domain.split('.').pop()];
   try {
-    const res = await fetch(`https://rdap.org/domain/${domain}`, { headers: { Accept: 'application/rdap+json' } });
+    const res = await fetch((direct || 'https://rdap.org/domain/') + domain, { headers: { Accept: 'application/rdap+json' } });
+    if (res.status === 404) return null;
     if (!res.ok) { note?.(`HTTP ${res.status}`); return null; }
     const reg = ((await res.json()).events || []).find((e) => e.eventAction === 'registration');
     const t = reg ? Date.parse(reg.eventDate) : NaN;
-    return Number.isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000);
+    return Number.isNaN(t) ? null : t;
   } catch (e) {
     console.warn('rdap failed', domain, e.message);
     note?.(e.message);
     return null;
   }
+}
+
+const daysSince = (t) => (t == null ? null : Math.floor((Date.now() - t) / DAY));
+
+// Always asks live (used by /test).
+export const domainAgeDays = async (domain, note) => daysSince(await registeredAt(domain, note));
+
+// The same, but a date already looked up this week is reused. It's public information, kept by
+// domain name only, with nothing about who posted it or where.
+async function rememberedAgeDays(domain, note) {
+  const key = `reg:${domain}`;
+  try {
+    const known = await cache.get(key);
+    if (known) return daysSince(known);
+  } catch {}
+  const t = await guarded('rdap', () => registeredAt(domain, note), note);
+  if (t != null) { try { await cache.set(key, t, { ttl: REMEMBER_DATE }); } catch {} }
+  return daysSince(t);
 }
 
 // Check the links in a group message. Returns [{ url, domain, via, reason }] for the bad ones.
@@ -144,7 +174,7 @@ export async function checkLinks(urls) {
 }
 
 // The full result: `bad` as above, and `clean` for the rest, saying which checks really ran:
-// [{ url, dest, unresolved, google, urlhaus, days, longEstablished }]
+// [{ url, dest, unresolved, google, urlhaus, days, ageOk, longEstablished }]
 // `trace`, used by /test, is told each step before it starts.
 export async function inspectLinks(urls, trace = async () => {}) {
   if (!urls.length) return { bad: [], clean: [] };
@@ -192,6 +222,7 @@ export async function inspectLinks(urls, trace = async () => {}) {
     let reason = null;
     let uhOk = !!uhKey;
     let days = null;
+    let ageOk = true; // false when the lookup failed, as opposed to no date being published
     let flaggedUrl = it.chain[it.chain.length - 1];
     for (const u of it.chain) {
       if (gsb?.has(u)) { reason = `flagged by Google Safe Browsing (${String(gsb.get(u)).toLowerCase().replace(/_/g, ' ')})`; flaggedUrl = u; break; }
@@ -219,7 +250,7 @@ export async function inspectLinks(urls, trace = async () => {}) {
         const d = registrable(hostOf(u));
         if (!d || OLD_DOMAINS.has(d) || SHORTENERS.has(d)) continue;
         await trace('looking up the domain age');
-        days = await guarded('rdap', () => domainAgeDays(d));
+        days = await rememberedAgeDays(d, () => { ageOk = false; });
         if (days != null && days < NEW_DOMAIN_DAYS) {
           reason = `a domain registered ${days} day${days === 1 ? '' : 's'} ago`; flaggedUrl = u;
           it.ttl = (NEW_DOMAIN_DAYS - days) * 86400; // stop remembering it once the site is old enough
@@ -236,7 +267,7 @@ export async function inspectLinks(urls, trace = async () => {}) {
     } else {
       const dest = it.chain[it.chain.length - 1];
       clean.push({
-        url: it.url, dest, unresolved: it.unresolved, google: !!gsb, urlhaus: uhOk, days,
+        url: it.url, dest, unresolved: it.unresolved, google: !!gsb, urlhaus: uhOk, days, ageOk,
         longEstablished: OLD_DOMAINS.has(registrable(hostOf(dest))),
       });
     }

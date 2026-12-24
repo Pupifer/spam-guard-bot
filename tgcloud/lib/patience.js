@@ -2,10 +2,10 @@
 // ends the whole run and the reply is lost. Two things deal with that.
 import { cache, tasks } from 'sdk';
 
-const HUNG_MS = 8000;      // an unanswered request older than this counts as hung
+const HUNG_MS = 6000;      // an unanswered request older than this counts as hung
 const SKIP_FOR = 60;       // seconds to skip a service after it hangs: long enough for the retry
                            // to get past it, short enough not to lose checks that would work
-const RETRY_AFTER = 25;    // seconds until an unfinished check is done again
+const RETRY_AFTER = 12;    // seconds until an unfinished check is done again
 
 // 1. Mark a service before asking it, and clear the mark when it answers. If an old mark is
 //    still there, the last request never came back, so skip that service for a minute.

@@ -77,8 +77,9 @@ No member lists, no messages and no per-chat settings. This is everything it kee
 | A running sweep's step number, under a random ID (no chat) | `cache` | 1 hour |
 | How many link or email messages someone has DMed in the last minute | `cache` | 1 minute |
 | **Until Dec 31, 2026 only:** IDs of groups already picked up by the catch-up sweep, so each is swept once | `kv` | Until Dec 31, 2026 |
+| When a domain was registered (public data, by domain name only: no chat, no poster) | `cache` | 7 days |
 | Which outside service last failed to answer | `cache` | Up to 1 minute |
-| A link or email check in progress: the links and addresses, who posted them, and which message to reply to (no other message text) | Task queue | About 25 seconds |
+| A link or email check in progress: the links and addresses, who posted them, and which message to reply to (no other message text) | Task queue | About 12 seconds |
 | Whether that check finished, under a random ID | `cache` | 5 minutes |
 | The bot's own name and username | `cache` | 1 day |
 | Links found to be bad, by a hash of the URL only (no chat, no poster) | `cache` | Up to 7 days; a "new domain" result only until the domain turns 30 days old |
@@ -91,7 +92,7 @@ The bot runs on Telegram's servers, but its checks ask outside services:
 
 - **CAS:** the user ID of someone being checked.
 - **Google Safe Browsing and URLhaus:** the link being checked.
-- **RDAP (rdap.org):** the link's domain.
+- **RDAP:** the link's domain. For .com and .net it goes to the registry (Verisign); for others, to rdap.org, which passes it to the right registry.
 - **StopForumSpam:** an MD5 hash of an email address being checked, not the address itself. Google, URLhaus and RDAP get only its domain.
 - **Link shorteners:** the short link, to see where it goes.
 
@@ -103,7 +104,7 @@ Countersign's list is downloaded in full, so nobody's ID is sent there. No messa
 - **`@admin` has no cooldown.** A cooldown would mean storing something per chat. So someone can trigger `@admin` repeatedly.
 - **Removed people aren't banned for good.** They're kicked, so they can rejoin; if they're still listed, they're removed again.
 - **Outages let things through (fail-open).** If a list, Google, URLhaus or the domain-age lookup can't be reached, the person or link is let through instead of being removed by mistake.
-- **Outside services can stall.** The platform has no timeouts, so one that never answers ends the whole run. The check is then redone about 25 seconds later, and the stalled service is skipped for up to a minute, then tried again. DMs say which check was skipped.
+- **Outside services can stall.** The platform has no timeouts, so one that never answers ends the whole run. The check is then redone about 12 seconds later, and the stalled service is skipped for up to a minute, then tried again. DMs say which check was skipped.
 - **Domain dates aren't always available.** Some country domains don't publish a registration date. Those links skip the age check, but Google and URLhaus still check them.
 
 ## Deploying
@@ -185,7 +186,7 @@ Everything adjustable is in [`tgcloud/lib/config.js`](tgcloud/lib/config.js):
 npm test
 ```
 
-This runs 174 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
+This runs 180 scenarios against a stand-in for the platform (`test/mock-sdk`), with no Telegram and no network. They cover both ways of running it, setup, when the sweep does and doesn't run, joins (including people added by admins), short links, the bad-link cache, warnings when the bot lacks permissions, the sweep's buttons, `@admin`, and the fail-open behavior.
 
 ## Layout
 

@@ -92,6 +92,7 @@ export async function emailVerdict(address) {
   if (!free) {
     (c?.google ? ok : missed).push('Google Safe Browsing');
     (c?.urlhaus ? ok : missed).push('URLhaus');
+    if (!c?.ageOk) missed.push("the domain's age");
   }
   const why = [];
   if (ok.length) why.push(`Not listed by ${ok.join(', ')}.`);
