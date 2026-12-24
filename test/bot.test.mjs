@@ -3,7 +3,10 @@ import { kv, cache } from 'sdk';
 const M = globalThis.__mock;
 const P = '../tgcloud/';
 const H = (n) => import(P + n).then((m) => m.default);
-const message = await H('handlers/message.js'), edited = await H('handlers/edited_message.js');
+const rawMessage = await H('handlers/message.js'), rawEdited = await H('handlers/edited_message.js');
+// Handle a message, then let its follow-up runs finish.
+const message = async (m) => { const r = await rawMessage(m, {}); await drain(); return r; };
+const edited = async (m) => { const r = await rawEdited(m, {}); await drain(); return r; };
 const chatMember = await H('handlers/chat_member.js'), myChatMember = await H('handlers/my_chat_member.js');
 const joinReq = await H('handlers/chat_join_request.js'), cbq = await H('handlers/callback_query.js');
 const sweep = await H('tasks/sweep.js');
@@ -11,10 +14,18 @@ const sweep = await H('tasks/sweep.js');
 // Run the queued retries of link and email checks until none are left. A try that hangs is left behind.
 const recheck = await H('tasks/recheck.js');
 const orHung = (p, ms = 60) => Promise.race([p.then(() => 'done'), new Promise((r) => setTimeout(() => r('hung'), ms))]);
+let retriesRun = 0;
 async function drain() {
-  let n = 0, e;
-  while ((e = M.enqueued.find((x) => x.name === 'recheck'))) { M.enqueued.splice(M.enqueued.indexOf(e), 1); await orHung(recheck(JSON.parse(JSON.stringify(e.input)), {})); n++; }
-  return n;
+  retriesRun = 0;
+  const step = () => M.enqueued.find((x) => x.name === 'recheck' && x.input.after == null) || M.enqueued.find((x) => x.name === 'recheck');
+  let e, n = 0;
+  while ((e = step()) && n++ < 200) {
+    M.enqueued.splice(M.enqueued.indexOf(e), 1);
+    const input = JSON.parse(JSON.stringify(e.input)), before = M.calls.length;
+    if (input.after != null && !(await cache.get('done:' + input.id)) && !((await cache.get('step:' + input.id)) > input.after)) retriesRun++;
+    await orHung(recheck(input, {}));
+  }
+  return retriesRun;
 }
 
 let ok = 0, bad = 0;
@@ -541,16 +552,16 @@ console.log('Services that stall or fail');
 {
   const U = (from, chat, url) => msg(user(from), chat, url, { entities: [{ type: 'url', offset: 0, length: url.length }] });
   const never = () => new Promise(() => {});
-  const go = async (m) => { reset(); await cache.delete('dmlinks:333'); const r = await orHung(message(m)); const tries = await drain(); return { r, tries }; };
+  const go = async (m) => { reset(); await cache.delete('dmlinks:333'); const r = await orHung(rawMessage(m, {})); const tries = await drain(); return { r, tries }; };
   const asks = (re) => calls('FETCH').filter((c) => re.test(c.params.url)).length;
 
   M.fetchRoutes.unshift([/urlhaus-api/, never]);
   let r = await go(U(333, DM(333), 'https://oldsite.com/h'));
-  check('URLhaus stuck: 3 retries, then an honest answer', r.r === 'hung' && r.tries === 4 && lastText(333).includes("Can't tell for sure") && lastText(333).includes('URLhaus'), [r, lastText(333)]);
+  check('URLhaus stuck: 3 retries, then an honest answer', r.tries === 4 && lastText(333).includes("Can't tell for sure") && lastText(333).includes('URLhaus'), [r, lastText(333)]);
   check('...one "still trying" note and one answer', sends(333).length === 2 && sends(333)[0].params.text.includes('slow to answer'));
-  check('...Google asked once, not on every try', asks(/safebrowsing/) === 1 && asks(/urlhaus-api/) === 4, [asks(/safebrowsing/), asks(/urlhaus-api/)]);
+  check('...Google asked once, not on every try', asks(/safebrowsing/) === 1 && asks(/urlhaus-api/) === 4 && asks(/rdap/) === 0, [asks(/safebrowsing/), asks(/urlhaus-api/)]);
   r = await go(U(44444444, GROUP, 'https://brandnew.xyz/hh'));
-  check('group: a new domain is caught before URLhaus is even asked', r.r === 'done' && calls('deleteMessage').length === 1);
+  check('group: a new domain is caught before URLhaus is even asked', r.tries === 0 && asks(/urlhaus-api/) === 0 && calls('deleteMessage').length === 1);
   r = await go(U(44444444, GROUP, 'https://oldsite.com/quiet'));
   check('group: clean but unfinished: silent, even after the last try', r.tries === 4 && sends().length === 0);
   M.fetchRoutes.shift();
@@ -577,7 +588,18 @@ console.log('Services that stall or fail');
   M.fetchRoutes.shift();
   r = await go(U(333, DM(333), 'https://oldsite.com/ok'));
   check('all fine: answered at once, the queued retry does nothing', r.r === 'done' && sends(333).length === 1);
-  reset(); await message(U(333, DM(333), 'https://oldsite.com/slim'));
+  { // The heart of it: no run makes more than one outside request.
+    M.fetchRoutes.unshift([/stopforumspam/, () => ({ body: { success: 1, emailhash: { appears: 0, frequency: 0 } } })]);
+    reset(); await cache.delete('dmlinks:333'); let most = 0, runs = 0;
+    const count = async (f) => { const b = calls('FETCH').length; await f(); most = Math.max(most, calls('FETCH').length - b); runs++; };
+    await count(() => rawMessage(msg(user(333), DM(333), 'https://oldsite.com/one bit.ly/fine boss@first-look.com', { entities: [{ type: 'url', offset: 0, length: 23 }, { type: 'url', offset: 24, length: 11 }, { type: 'email', offset: 36, length: 19 }] }), {}));
+    let e; while ((e = M.enqueued.find((x) => x.name === 'recheck' && x.input.after == null))) { M.enqueued.splice(M.enqueued.indexOf(e), 1); await count(() => recheck(JSON.parse(JSON.stringify(e.input)), {})); }
+    check('one outside request per run', most === 1 && runs >= 8 && lastText(333).includes('oldsite[.]com') && lastText(333).includes('boss@first-look.com'), [most, runs, lastText(333)]);
+    const n = M.calls.length; await drain();
+    check('...and every leftover retry stands down', M.calls.length === n && retriesRun === 0, retriesRun);
+    M.fetchRoutes.shift();
+  }
+  reset(); await rawMessage(U(333, DM(333), 'https://oldsite.com/slim'), {});
   check('the queue holds no message text', !JSON.stringify(M.enqueued.find((e) => e.name === 'recheck').input.job.message).includes('oldsite'));
 }
 
@@ -631,27 +653,35 @@ console.log('Local URLhaus list');
 
 console.log('/test');
 {
-  const shown = () => lastText(111);
-  reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));
-  check('all checks, the full check and the reply reported', (shown().match(/✅/g) || []).length === 7 && sends(111).some((c) => c.params.text.includes('Looks safe')), shown());
-  check('three messages in all, no edits', sends(111).length === 3 && calls('editMessageText').length === 0);
-  M.fetchRoutes.unshift([/rdap/, () => ({ status: 429, body: 'x' })]);
-  reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));
+  const shown = () => sends(111).map((c) => c.params.text).find((t) => t.includes('Tested the checks')) || '';
+  const go = async () => { reset(); await cache.delete('dmlinks:111'); await orHung(rawMessage(msg(user(111), DM(111), '/test oldsite.com'), {})); await drain(); };
+  await go();
+  check('all checks reported, then a real reply', (shown().match(/✅/g) || []).length === 6 && lastText(111).includes('Looks safe'), shown());
+  check('three messages in all, no edits', sends(111).length === 3 && calls('editMessageText').length === 0, sends(111).map((c) => c.params.text));
+  M.fetchRoutes.unshift([/rdap/, () => ({ status: 429, body: 'x' })]); await go();
   check('a refusal shows its reason', shown().includes('❌ Domain age (RDAP): HTTP 429'), shown());
-  M.fetchRoutes.shift(); M.fetchRoutes.unshift([/urlhaus-api.*host/, () => new Promise(() => {})]);
-  reset(); await Promise.race([message(msg(user(111), DM(111), '/test oldsite.com')), new Promise((r) => setTimeout(r, 300))]);
-  { const j = JSON.parse(JSON.stringify(M.enqueued.find((e) => e.input.kind === 'test').input)); await recheck(j, {});
-    check('a hang: the retry says which step', shown().includes('Cut off at: URLhaus, site') && shown().includes('✅ URLhaus, link'), shown()); }
+  M.fetchRoutes.shift(); let left = 2;
+  M.fetchRoutes.unshift([/urlhaus-api.*host/, () => left-- > 0 ? new Promise(() => {}) : ({ body: { query_status: 'no_results' } })]); await go();
+  check('stalls are counted, and the test carries on', /✅ URLhaus, site: answered \([\d.]+s\), after stalling 2 times/.test(shown()) && shown().includes('✅ Full link check'), shown());
+  M.fetchRoutes.shift(); M.fetchRoutes.unshift([/urlhaus-api.*host/, () => new Promise(() => {})]); await go();
+  check('a service that never answers: said plainly', shown().includes('🛑 URLhaus, site: stalled every time') && shown().includes('not reached'), shown());
   M.fetchRoutes.shift();
   { const real = cache.get; cache.get = async (k) => { if (String(k).startsWith('bad:')) throw new Error('cache says no'); return real(k); };
-    reset(); await message(msg(user(111), DM(111), '/test oldsite.com'));
-    check('an error in the full check is shown', shown().includes('❌ Full link check: Error: cache says no'), shown());
     reset(); await cache.delete('dmlinks:333');
     await message(msg(user(333), DM(333), 'https://oldsite.com/x', { entities: [{ type: 'url', offset: 0, length: 21 }] }));
-    check('DM error: the person still gets an answer', lastText(333).includes('Something went wrong') && lastText(333).includes('cache says no'), lastText(333));
+    check('DM error: the person still gets one answer', sends(333).filter((c) => c.params.text.includes('cache says no')).length === 1 && lastText(333).includes('Something went wrong'), sends(333).map((c) => c.params.text));
     cache.get = real; }
   reset(); await message(msg(user(333), DM(333), '/test oldsite.com'));
   check('not the owner: no test', calls('FETCH').length === 0);
+}
+
+console.log('Spam lists in the background');
+{
+  const lists = await H('tasks/spamlists.js');
+  reset(); await cache.set('list:countersign16:meta', { count: 3000, at: Date.now() }); await lists({}, {});
+  check('fresh copy: left alone', calls('FETCH').length === 0);
+  await cache.set('list:countersign16:meta', { count: 3000, at: Date.now() - 4 * 3600000 }); await lists({}, {});
+  check('old copy: refreshed', calls('FETCH').length === 1 && Date.now() - (await cache.get('list:countersign16:meta')).at < 5000);
 }
 
 console.log('Public DM help');

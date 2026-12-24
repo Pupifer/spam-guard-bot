@@ -4,7 +4,7 @@
 import { fetch } from 'sdk';
 import { FREE_EMAIL, BRANDS, EMAIL_BAD_REPORTS, EMAIL_DELETE_REPORTS, EMAIL_DELETE_CONFIDENCE } from './config.js';
 import { esc, defang } from './util.js';
-import { askOnce } from './patience.js';
+import { askOnce, NEXT_RUN } from './patience.js';
 import { inspectLinks, registrable } from './links.js';
 import { md5 } from './md5.js';
 
@@ -65,7 +65,7 @@ export async function emailVerdict(address, ctx = null) {
   let site = null;
   if (!free && !(sfs?.listed && sfs.times >= EMAIL_BAD_REPORTS)) {
     try { site = await inspectLinks([`http://${domain}/`], undefined, ctx); }
-    catch (e) { console.warn('domain check failed', e.message); incomplete = true; }
+    catch (e) { if (e === NEXT_RUN) throw e; console.warn('domain check failed', e.message); incomplete = true; }
     if (site?.clean.some((c) => c.missed)) incomplete = true;
   }
   const shown = `<code>${esc(address.slice(0, 100))}</code>`;

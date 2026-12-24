@@ -92,3 +92,7 @@ export async function reply(message, text, extra = {}) {
     reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true }, ...extra,
   });
 }
+
+export const sorry = (message, e) => reply(message,
+  "⚠️ Something went wrong on my side, so I couldn't check that. Treat it as unchecked, and try again in a bit.\n" +
+  `<code>${esc(`${e.name}: ${e.description || e.message}`.slice(0, 200))}</code>`);

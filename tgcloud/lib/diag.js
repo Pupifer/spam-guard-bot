@@ -1,26 +1,23 @@
 // /test <domain> (owner only): run each outside check on its own, then the full link check and
-// a real reply. It sends one message at the start and one at the end: updating a message at
-// every step hits Telegram's limit on edits, which looks just like a check that's stuck. The
-// current step is kept in the cache, so if the run is cut off, the retry can say where.
+// a real reply. Like a real check, each request gets its own run, and stalls are retried and
+// counted. One message at the start and one at the end, because updating a message at every
+// step hits Telegram's limit on edits.
 import { cache, kv } from 'sdk';
 import { esc, defang, reply } from './util.js';
-import { withRetry, slimMessage } from './patience.js';
+import { withRetry, slimMessage, askOnce, NEXT_RUN } from './patience.js';
 import { safeBrowsing, urlhaus, domainAgeDays, hostOf, registrable, inspectLinks } from './links.js';
 import { checkDm } from './dmlinks.js';
 import { listInfo } from './hauslist.js';
 
-const headOf = (host) => `🔧 Tested the checks with <code>${esc(defang(host))}</code>`;
-
 export async function testChecks(message, input) {
   const host = hostOf(input || '');
   if (!registrable(host)) { await reply(message, 'Usage: /test example.com'); return; }
-  await reply(message, "🔧 Testing. The results will come in one message, within about 20 seconds.");
-  await withRetry('test', { message: slimMessage(message), host, key: `test:${message.chat.id}:${message.message_id}` }, runTest);
+  await reply(message, '🔧 Testing. The results will come in one message, within about a minute.');
+  await withRetry('test', { message: slimMessage(message), host }, runTest);
 }
 
-async function runTest({ message, host, key }, claim) {
+export async function runTest({ message, host }, claim, ctx) {
   const lines = [];
-  const at = (step) => cache.set(key, { step, lines }, { ttl: 300 });
   const url = `http://${host}/`;
   const [gsbKey, uhKey] = await kv.getMany(['key:gsb', 'key:urlhaus']);
 
@@ -31,13 +28,17 @@ async function runTest({ message, host, key }, claim) {
     ['Domain age (RDAP)', true, (note) => domainAgeDays(registrable(host), note)],
   ]) {
     if (!ready) { lines.push(`⬜️ ${name}: no key set`); continue; }
-    await at(name);
-    const t0 = Date.now();
-    let why = '';
-    const note = (m) => { why = m; };
-    const r = await run(note);
-    const secs = ((Date.now() - t0) / 1000).toFixed(1);
-    lines.push(r != null ? `✅ ${name}: answered (${secs}s)` : `❌ ${name}: ${esc(why || 'no answer')} (${secs}s)`);
+    const tries = `tries:${ctx.id}:${name.replace(/[^a-z]/gi, '')}`;
+    const line = await askOnce(ctx, `test:${name.replace(/[^a-z]/gi, '')}`, async () => {
+      const stalls = (await cache.incr(tries, 1, { ttl: 300 })) - 1;
+      const t0 = Date.now();
+      let why = '';
+      const r = await run((m) => { why = m; });
+      const secs = ((Date.now() - t0) / 1000).toFixed(1);
+      return (r != null ? `✅ ${name}: answered (${secs}s)` : `❌ ${name}: ${esc(why || 'no answer')} (${secs}s)`) +
+        (stalls ? `, after stalling ${stalls === 1 ? 'once' : `${stalls} times`}` : '');
+    });
+    lines.push(line || `🛑 ${name}: ${(await cache.get(tries)) ? 'stalled every time' : 'not reached'}`);
   }
 
   const list = await listInfo();
@@ -45,20 +46,15 @@ async function runTest({ message, host, key }, claim) {
     ? `✅ Local URLhaus list: ${list.count} links, ${Math.round((Date.now() - list.at) / 60000)} min old`
     : '⬜️ Local URLhaus list: not downloaded yet');
 
-  for (const [name, run] of [
-    ['Full link check', () => inspectLinks([url], (step) => at(`Full link check, ${step}`))],
-    ['Reply to a DM', () => checkDm(message, [url], [])],
-  ]) {
-    await at(name);
-    const t0 = Date.now();
-    try { await run(); lines.push(`✅ ${name}: worked (${((Date.now() - t0) / 1000).toFixed(1)}s)`); }
-    catch (e) { lines.push(`❌ ${name}: ${esc(`${e.name}: ${e.description || e.message}`.slice(0, 300))}`); }
+  try {
+    const { clean } = await inspectLinks([url], undefined, ctx);
+    lines.push(clean.some((c) => c.missed) ? '🛑 Full link check: something didn\'t answer' : '✅ Full link check: worked');
+  } catch (e) {
+    if (e === NEXT_RUN) throw e;
+    lines.push(`❌ Full link check: ${esc(`${e.name}: ${e.description || e.message}`.slice(0, 300))}`);
   }
-  if (await claim()) await reply(message, [headOf(host), '', ...lines].join('\n'));
-}
-
-// The run was cut off: say how far it got.
-export async function reportCutOff({ message, host, key }, claim) {
-  const { step = 'the start', lines = [] } = (await cache.get(key)) || {};
-  if (await claim()) await reply(message, [headOf(host), '', ...lines, `🛑 Cut off at: ${esc(step)}`].join('\n'));
+  if (!(await claim())) return true;
+  await reply(message, [`🔧 Tested the checks with <code>${esc(defang(host))}</code>`, '', ...lines, '', 'Now a real DM check, answered separately:'].join('\n'));
+  await checkDm(message, [url], []);
+  return true;
 }

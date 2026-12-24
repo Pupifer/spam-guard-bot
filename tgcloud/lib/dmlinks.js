@@ -91,7 +91,7 @@ export async function checkDm(message, urls, emails) {
 // Do the checks and reply, or return false to try again if something couldn't be checked.
 // `claim` is false if another try has already answered.
 export async function answerDm({ message, urls, emails }, claim, ctx) {
-  if (ctx?.attempt === 1) await reply(message, "⏳ One of the checks is slow to answer. I'm trying again and will reply within a minute.");
+  if (ctx?.attempt === 1 && (await cache.add(`note:${ctx.id}`, 1, { ttl: 300 }))) await reply(message, "⏳ One of the checks is slow to answer. I'm trying again and will reply within a minute.");
   const { bad, clean } = await inspectLinks(urls.slice(0, MAX_LINKS), undefined, ctx);
   const mails = [];
   for (const a of emails.slice(0, MAX_EMAILS)) mails.push(await emailVerdict(a, ctx));

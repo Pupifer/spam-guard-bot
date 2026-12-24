@@ -1,12 +1,13 @@
 // Spam-list checks. Nothing about chats or people is stored. The only thing kept is a
-// short-lived cached copy of each downloaded list (public data, refreshed every 4 hours),
+// short-lived cached copy of each downloaded list (public data, refreshed every 3 hours),
 // split into pieces because a cache value can hold at most 64 KB.
 import { api, fetch, cache } from 'sdk';
 import { LISTS } from './config.js';
 import { esc, mention, send } from './util.js';
 
 const BUCKETS = 16;
-const LIST_TTL = 4 * 3600;
+const LIST_TTL = 24 * 3600;        // an old copy is better than none if refreshing fails
+const REFRESH_MS = 3 * 3600000;    // how old a copy may get before it's downloaded again
 
 const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, '') + BUCKETS; // piece count is part of the key
 
@@ -55,8 +56,16 @@ async function refreshCache(src) {
   let cacheable = true;
   try { await Promise.all(buckets.map((ids, b) => cache.set(`list:${s}:${b}`, ids, { ttl: LIST_TTL }))); }
   catch (e) { cacheable = false; } // a piece over 64 KB: fall back to downloading each time
-  if (cacheable) await cache.set(`list:${s}:meta`, { count: ids.size }, { ttl: LIST_TTL - 60 });
+  if (cacheable) await cache.set(`list:${s}:meta`, { count: ids.size, at: Date.now() }, { ttl: LIST_TTL - 60 });
   return ids;
+}
+
+// Run hourly. A download that fails is tried again an hour later.
+export async function refreshOldLists() {
+  for (const src of LISTS.filter((l) => l.kind === 'list')) {
+    const meta = await cache.get(`list:${slug(src.name)}:meta`);
+    if (!meta?.at || Date.now() - meta.at > REFRESH_MS) await refreshCache(src);
+  }
 }
 
 // The whole list, from the cached copy when it's complete, otherwise downloaded.

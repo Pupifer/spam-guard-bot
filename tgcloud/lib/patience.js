@@ -1,15 +1,20 @@
-// The runtime has no timers, so a request that never answers can't be given up on: the platform
-// ends the whole run and the reply is lost. So each link or email check queues its next try
-// before it starts. If it finishes, that try does nothing. If it was cut off, or a service
-// couldn't be reached, the next try picks up: answers already in are reused, and only what's
-// missing is asked again. After the last retry comes a wrap-up that asks nobody, so it can't
-// stall: it answers from what's in, and says what couldn't be checked.
+// Outside requests can stall on this platform, and there are no timers, so a stalled request
+// can't be given up on: the platform ends the whole run and the reply is lost. In practice the
+// first request of a run gets through and later ones are what stall. So:
+//   - each run asks one outside service, saves the answer, and hands over to a fresh run;
+//   - every run has a retry queued behind it, which does nothing if the check has moved on;
+//   - after the last retry comes a wrap-up that asks nobody, so it can't stall. It answers from
+//     what's in and says what couldn't be checked.
 import { cache, tasks } from 'sdk';
 
 const RETRIES = 3;
 const WRAP_UP = RETRIES + 1;
-const RETRY_AFTER = 12;    // seconds between tries
-const KEEP = 180;          // seconds a check's answers are kept for its own retries
+const RETRY_AFTER = 12;    // seconds without progress before a retry
+const MAX_RUNS = 60;       // a backstop: no check needs anywhere near this many
+const KEEP = 300;          // seconds a check's answers are kept for its own later runs
+
+// Thrown to end this run and carry on in a fresh one. Let it through any catch.
+export const NEXT_RUN = { name: 'NextRun', message: 'continue in a fresh run' };
 
 export const isLast = (ctx) => !ctx || ctx.last;
 
@@ -18,40 +23,67 @@ export const isLast = (ctx) => !ctx || ctx.last;
 export async function askOnce(ctx, what, ask, failed) {
   if (!ctx) { const v = await ask(); if (v == null) failed?.(); return v; }
   const got = `ans:${ctx.id}:${what}`;
-  try {
-    const known = await cache.get(got);
-    if (known) return known.v;
-  } catch {}
+  let known = null;
+  try { known = await cache.get(got); } catch {}
+  if (known && known.v != null) return known.v;
+  // It already failed during this try: leave it for the retry, or the runs would go round forever.
+  if (known && known.n >= ctx.attempt) { failed?.(); return null; }
   if (ctx.wrapUp) { failed?.(); return null; }
+  if (ctx.asked && ctx.canHandOver) throw NEXT_RUN;
+  ctx.asked = true;
   const v = await ask();
-  if (v != null) { try { await cache.set(got, { v }, { ttl: KEEP }); } catch {} }
+  try { await cache.set(got, { v: v ?? null, n: ctx.attempt }, { ttl: KEEP }); } catch {}
   if (v == null) failed?.();
   return v;
 }
 
-// claim() is true for only one try, so nobody gets two replies.
+// claim() is true for only one run, so nobody gets two replies.
 const claimer = (id) => async () => {
-  try { return await cache.add(`done:${id}`, 1, { ttl: 300 }); } catch { return true; }
+  try { return await cache.add(`done:${id}`, 1, { ttl: KEEP }); } catch { return true; }
 };
 
-// `run(job, claim, ctx)` returns false when something couldn't be checked and is worth another try.
-async function attempt(kind, id, n, job, run) {
-  let queued = false;
-  if (n < WRAP_UP) {
-    try { await tasks.enqueue('recheck', { kind, id, n: n + 1, job }, { delay: RETRY_AFTER }); queued = true; }
-    catch (e) { console.warn('retry not queued', e.description || e.message); }
-  }
+async function queue(input, options) {
+  try { await tasks.enqueue('recheck', input, options); return true; }
+  catch (e) { console.warn('could not queue', e.description || e.message); return false; }
+}
+
+// n: which retry this is. s: which run of the check, counting up.
+// `run(job, claim, ctx)` returns false when something couldn't be checked and is worth a retry.
+async function go({ kind, id, n, s, job, covered }, run) {
+  await cache.set(`step:${id}`, s, { ttl: KEEP });
+  const retry = { kind, id, job, n: n + 1, after: s };
+  if (!covered && n < WRAP_UP) covered = await queue(retry, { delay: RETRY_AFTER });
+  const roomLeft = s < MAX_RUNS;
+  const ctx = { id, attempt: n, last: !covered, wrapUp: n === WRAP_UP, canHandOver: covered && roomLeft, asked: false };
   const claim = claimer(id);
-  const finished = await run(job, claim, { id, attempt: n, last: !queued, wrapUp: n === WRAP_UP });
+  let finished;
+  try {
+    finished = await run(job, claim, ctx);
+  } catch (e) {
+    if (e !== NEXT_RUN) {
+      if (!covered) throw e;
+      console.error(e); // the retry behind this run gets another go
+      return;
+    }
+    // The next run and its retry are both queued before this one's retry is told to stand down.
+    const nextUp = (await queue({ ...retry, after: s + 1 }, { delay: RETRY_AFTER }))
+      && (await queue({ kind, id, job, n, s: s + 1, covered: true }));
+    if (nextUp) await cache.set(`step:${id}`, s + 1, { ttl: KEEP });
+    return;
+  }
   if (finished !== false) await claim(); // finished, even if there was nothing to say
 }
 
-export const withRetry = (kind, job, run) => attempt(kind, Math.random().toString(36).slice(2, 12), 0, job, run);
+export const withRetry = (kind, job, run) => go({ kind, id: Math.random().toString(36).slice(2, 12), n: 0, s: 0, job }, run);
 
-export async function retry({ kind, id, n, job }, run) {
-  if (await cache.get(`done:${id}`)) return;
-  console.warn(`a check didn't finish; ${n === WRAP_UP ? 'wrapping up' : `retry ${n} of ${RETRIES}`}`);
-  await attempt(kind, id, n, job, run);
+// A queued run: either the next step of a check, or a retry (which has `after`).
+export async function resume(input, run) {
+  if (await cache.get(`done:${input.id}`)) return;
+  if (input.after == null) return go(input, run);
+  const at = (await cache.get(`step:${input.id}`)) ?? input.after;
+  if (at > input.after) return; // the check moved on
+  console.warn(`a check stalled; ${input.n === WRAP_UP ? 'wrapping up' : `retry ${input.n} of ${RETRIES}`}`);
+  await go({ ...input, after: undefined, s: input.after + 1 }, run);
 }
 
 // Only what a reply needs, for the queue: no message text.
