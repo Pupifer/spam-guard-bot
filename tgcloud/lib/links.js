@@ -2,6 +2,7 @@
 // in a shared cache (by a hash of the URL only, never tied to a chat) so repeats are removed
 // without new lookups.
 import { fetch, kv, cache } from 'sdk';
+import { guarded } from './patience.js';
 import { SHORTENERS, OLD_DOMAINS, NEW_DOMAIN_DAYS } from './config.js';
 
 const TWO_PART_SUFFIXES = new Set([
@@ -167,7 +168,7 @@ export async function inspectLinks(urls, trace = async () => {}) {
     const host = hostOf(url);
     const item = { url, host, chain: [url], via: null, unresolved: false };
     if (host && SHORTENERS.has(registrable(host) || host)) {
-      const dest = await unshorten(url);
+      const dest = await guarded(`short:${host}`, () => unshorten(url));
       if (dest) { item.chain.push(dest); item.via = host; }
       else item.unresolved = true;
     }
@@ -185,7 +186,7 @@ export async function inspectLinks(urls, trace = async () => {}) {
   }
 
   await trace('asking Google');
-  const gsb = gsbKey && toCheck.length ? await safeBrowsing([...new Set(toCheck.flatMap((i) => i.chain))], gsbKey) : null;
+  const gsb = gsbKey && toCheck.length ? await guarded('google', () => safeBrowsing([...new Set(toCheck.flatMap((i) => i.chain))], gsbKey)) : null;
 
   for (const it of toCheck) {
     let reason = null;
@@ -198,14 +199,14 @@ export async function inspectLinks(urls, trace = async () => {}) {
     if (!reason && uhKey) {
       for (const u of it.chain) {
         await trace('asking URLhaus about the link');
-        const r = await urlhaus('url', 'url', u, uhKey);
+        const r = await guarded('urlhaus', () => urlhaus('url', 'url', u, uhKey));
         if (!r) uhOk = false;
         if (r && r.query_status === 'ok') { reason = 'a known malware link (URLhaus)'; flaggedUrl = u; break; }
         const h = hostOf(u);
         const d = registrable(h);
         if (h && !(d && OLD_DOMAINS.has(d)) && !SHORTENERS.has(d || h)) {
           await trace('asking URLhaus about the site');
-          const hr = await urlhaus('host', 'host', h, uhKey);
+          const hr = await guarded('urlhaus', () => urlhaus('host', 'host', h, uhKey));
           if (!hr) uhOk = false;
           if (hr && hr.query_status === 'ok' && (hr.urls || []).some((x) => x.url_status === 'online')) {
             reason = 'a site that is serving malware (URLhaus)'; flaggedUrl = u; break;
@@ -218,7 +219,7 @@ export async function inspectLinks(urls, trace = async () => {}) {
         const d = registrable(hostOf(u));
         if (!d || OLD_DOMAINS.has(d) || SHORTENERS.has(d)) continue;
         await trace('looking up the domain age');
-        days = await domainAgeDays(d);
+        days = await guarded('rdap', () => domainAgeDays(d));
         if (days != null && days < NEW_DOMAIN_DAYS) {
           reason = `a domain registered ${days} day${days === 1 ? '' : 's'} ago`; flaggedUrl = u;
           it.ttl = (NEW_DOMAIN_DAYS - days) * 86400; // stop remembering it once the site is old enough

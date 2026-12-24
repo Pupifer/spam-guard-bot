@@ -3,6 +3,7 @@ import { api } from 'sdk';
 import { esc, mention, defang, reply, send, isAdminOf, botIsAdmin, me } from './util.js';
 import { checkUser, kick, announceRemoval, announceCantRemove } from './lists.js';
 import { extractUrls, checkLinks } from './links.js';
+import { withRetry, slimMessage } from './patience.js';
 import { extractEmails, emailVerdict } from './emails.js';
 import { catchUpSweep } from './resweep.js';
 
@@ -72,12 +73,11 @@ async function chatId(message) {
 }
 
 // Returns true when it said or removed something.
-async function linkCheck(message) {
-  if (message.is_automatic_forward) return;                                       // linked channel post
-  const urls = extractUrls(message);
+async function linkCheck(message, urls, claim) {
   if (!urls.length) return;
   const bad = await checkLinks(urls);
   if (!bad.length) return;
+  if (!(await claim())) return true;
   const who = message.from ? mention(message.from) : esc(message.sender_chat?.title || 'someone');
 
   // Admins (including anonymous ones, who post as the group) get a warning, never a removal.
@@ -105,15 +105,14 @@ async function linkCheck(message) {
 
 // Email addresses in a group: a warning when one looks bad, and silence otherwise. Only a
 // heavily reported address (EMAIL_DELETE_REPORTS) gets the message removed, and never an admin's.
-async function emailCheck(message) {
-  if (message.is_automatic_forward) return;
+async function emailCheck(message, emails, claim) {
   const found = [];
-  for (const address of extractEmails(message).slice(0, 3)) {
+  for (const address of emails) {
     const v = await emailVerdict(address);
     if (v.warn) found.push(v);
   }
   const hit = found.find((v) => v.remove) || found[0];
-  if (!hit) return;
+  if (!hit || !(await claim())) return;
 
   const byAdmin = message.sender_chat?.id === message.chat.id || (message.from && (await isAdminOf(message.chat.id, message.from.id)));
   let left = 'I left the message up.';
@@ -133,6 +132,11 @@ async function emailCheck(message) {
     `${left} Check before you reply to it, pay or share anything.`);
 }
 
+// The links and email addresses in one group message.
+export async function checkContent({ message, urls, emails }, claim) {
+  if (!(await linkCheck(message, urls, claim))) await emailCheck(message, emails, claim);
+}
+
 export async function handleGroupMessage(message, { edited = false } = {}) {
   if (message.left_chat_member) return;
   if (message.new_chat_members) {
@@ -150,5 +154,7 @@ export async function handleGroupMessage(message, { edited = false } = {}) {
     if (m && (!m[1] || m[1].toLowerCase() === (await me()).username.toLowerCase())) return chatId(message);
     if (/^\/admins?(@\w+)?(\s|$)/i.test(text) || ADMIN_TAG.test(text)) await callAdmins(message);
   }
-  if (!(await linkCheck(message))) await emailCheck(message);
+  if (message.is_automatic_forward) return; // linked channel post
+  const urls = extractUrls(message), emails = extractEmails(message).slice(0, 3);
+  if (urls.length || emails.length) await withRetry('group', { message: slimMessage(message), urls, emails }, checkContent);
 }

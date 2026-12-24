@@ -4,6 +4,7 @@
 import { fetch } from 'sdk';
 import { FREE_EMAIL, BRANDS, EMAIL_BAD_REPORTS, EMAIL_DELETE_REPORTS, EMAIL_DELETE_CONFIDENCE } from './config.js';
 import { esc, defang } from './util.js';
+import { guarded } from './patience.js';
 import { inspectLinks, registrable } from './links.js';
 import { md5 } from './md5.js';
 
@@ -57,7 +58,7 @@ function age(days) {
 export async function emailVerdict(address) {
   const domain = address.split('@').pop();
   const free = FREE_EMAIL.has(domain) || FREE_EMAIL.has(registrable(domain));
-  const sfs = await stopForumSpam(address);
+  const sfs = await guarded('stopforumspam', () => stopForumSpam(address));
   // Reports alone settle it, so don't wait on the slower domain checks: one that hangs or fails
   // would otherwise swallow the answer.
   let site = null;

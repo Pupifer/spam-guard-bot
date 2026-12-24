@@ -3,6 +3,7 @@
 import { cache } from 'sdk';
 import { NEW_DOMAIN_DAYS, DEEPER_EMAIL_CHECKS } from './config.js';
 import { esc, defang, reply } from './util.js';
+import { withRetry, slimMessage } from './patience.js';
 import { emailVerdict } from './emails.js';
 import { extractUrls, inspectLinks, hostOf, registrable } from './links.js';
 
@@ -67,6 +68,11 @@ export async function checkDm(message, urls, emails) {
     await reply(message, "That's a lot at once. Give me a minute, then send it again.");
     return;
   }
+  await withRetry('dm', { message: slimMessage(message), urls: urls.slice(0, 100), emails: emails.slice(0, 100) }, answerDm);
+}
+
+// Do the checks and reply. `claim` is false if another try has already answered.
+export async function answerDm({ message, urls, emails }, claim) {
   const { bad, clean } = await inspectLinks(urls.slice(0, MAX_LINKS));
   const mails = [];
   for (const a of emails.slice(0, MAX_EMAILS)) mails.push(await emailVerdict(a));
@@ -81,5 +87,5 @@ export async function checkDm(message, urls, emails) {
   }
   if (mails.length) parts.push("<i>Few scam addresses are on any list, and a sender's address can be faked. Check through the company's own website before you pay or share anything.</i>");
   if (clean.length) parts.push('<i>No check catches everything, and brand-new scams may not be listed yet. Be wary of any page asking for a password, login code or payment.</i>');
-  await reply(message, parts.join('\n\n'), extra);
+  if (await claim()) await reply(message, parts.join('\n\n'), extra);
 }

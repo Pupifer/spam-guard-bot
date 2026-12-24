@@ -526,6 +526,43 @@ console.log('Emails by DM');
   M.fetchRoutes.shift();
 }
 
+console.log('A service that never answers');
+{
+  const recheck = await H('tasks/recheck.js');
+  const realNow = Date.now; let skew = 0; Date.now = () => realNow() + skew;
+  const U = (from, chat, url) => msg(user(from), chat, url, { entities: [{ type: 'url', offset: 0, length: url.length }] });
+  const orHung = (p) => Promise.race([p.then(() => 'done'), new Promise((r) => setTimeout(() => r('hung'), 150))]);
+  const job = () => JSON.parse(JSON.stringify(M.enqueued.find((e) => e.name === 'recheck')));
+  const clear = async () => { for (const k of ['google', 'urlhaus', 'rdap', 'stopforumspam']) await cache.delete('slow:' + k); await cache.delete('dmlinks:333'); };
+  const stuck = [/urlhaus-api/, () => new Promise(() => {})];
+  await clear(); M.fetchRoutes.unshift(stuck);
+  reset(); let r = await orHung(message(U(333, DM(333), 'https://oldsite.com/h')));
+  const j = job();
+  check('DM: first try hangs, a second is queued', r === 'hung' && sends(333).length === 0 && j.opts.delay === 25);
+  check('...without the message text', !JSON.stringify(j.input.job.message).includes('oldsite'));
+  skew = 25000; reset(); r = await orHung(recheck(j.input, {}));
+  check('DM: second try answers, and says URLhaus was not checked', r === 'done' && lastText(333).includes("Can't tell for sure") && lastText(333).includes('URLhaus'), lastText(333));
+  reset(); r = await orHung(message(U(333, DM(333), 'https://oldsite.com/h2')));
+  check('next DM skips it and is answered at once', r === 'done' && lastText(333).includes('oldsite[.]com'), lastText(333));
+  reset(); r = await orHung(message(U(44444444, GROUP, 'https://brandnew.xyz/hh')));
+  check('group: new domain still caught while URLhaus is stuck', r === 'done' && calls('deleteMessage').length === 1);
+  reset(); r = await orHung(message(msg(user(111), DM(111), '/test oldsite.com')));
+  check('/test gets past it and says why', r === 'done' && calls('editMessageText').at(-1).params.text.includes("didn't answer last time"), calls('editMessageText').at(-1)?.params.text);
+  M.fetchRoutes.shift(); skew = 61000; reset(); await message(U(333, DM(333), 'https://oldsite.com/h3'));
+  check('a minute later the service is tried again', calls('FETCH').some((c) => /urlhaus/.test(c.params.url)) && lastText(333).includes('Looks safe'), lastText(333));
+  M.fetchRoutes.unshift(stuck);
+  await clear(); skew = 0; const g = 'https://fresh-hang.xyz/a';
+  M.fetchRoutes.unshift([/rdap\.org\/domain\/fresh-hang/, () => ({ body: { events: [{ eventAction: 'registration', eventDate: new Date(realNow() - 86400000 * 3).toISOString() }] } })]);
+  reset(); r = await orHung(message(U(44444444, GROUP, g))); const gj = job();
+  skew = 25000; reset(); await orHung(recheck(gj.input, {}));
+  check('group: cut-off check is redone, bad link removed', r === 'hung' && calls('deleteMessage').length === 1 && lastText(GROUP.id).includes('registered 3 days ago'), lastText(GROUP.id));
+  M.fetchRoutes.shift(); M.fetchRoutes.shift(); await clear(); skew = 0;
+  reset(); await message(U(333, DM(333), 'https://oldsite.com/ok')); const okJob = job();
+  reset(); await recheck(okJob.input, {});
+  check('finished check: the second try does nothing', M.calls.length === 0);
+  Date.now = realNow; await clear();
+}
+
 console.log('/test');
 {
   const shown = () => calls('editMessageText').at(-1)?.params.text || '';
